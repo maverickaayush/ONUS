@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next'
-import { Inter, JetBrains_Mono, Orbitron } from 'next/font/google'
+import { Instrument_Sans, Instrument_Serif, JetBrains_Mono } from 'next/font/google'
 import { GoogleAnalytics } from '@next/third-parties/google'
 import { AuthGate } from '@/components/auth-gate'
 import './globals.css'
@@ -11,35 +11,37 @@ import './globals.css'
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID
 const analyticsEnabled = !!GA_ID && process.env.NODE_ENV === 'production'
 
-// DIRECTION B typographic thesis - dramatic duality, command-console register:
-//   Orbitron       → extended geometric all-caps SIGNAGE (headers, major labels)
-//   JetBrains Mono → dense crisp DATA (scores, IPs, timestamps, evidence)
-//   Inter          → readable PROSE (AI narrative, descriptions)
-const orbitron = Orbitron({
-  variable: '--font-orbitron',
+// DIRECTION C typographic thesis - printed field manual:
+//   Instrument Serif → large high-contrast DISPLAY headings, upright + italic
+//                      (the italic cut carries the periwinkle accent word)
+//   Instrument Sans  → body PROSE, labels, buttons
+//   JetBrains Mono   → dense crisp DATA (scores, IPs, timestamps, evidence)
+const instrumentSerif = Instrument_Serif({
+  variable: '--font-instrument-serif',
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
+  weight: ['400'],
+  style: ['normal', 'italic'],
+})
+const instrumentSans = Instrument_Sans({
+  variable: '--font-instrument-sans',
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
 })
 const jbMono = JetBrains_Mono({
   variable: '--font-jbmono',
   subsets: ['latin'],
   weight: ['400', '500', '600', '700'],
 })
-const inter = Inter({
-  variable: '--font-inter',
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-})
 
 export const metadata: Metadata = {
-  title: 'ONUS // COMMAND CENTER',
+  title: 'ONUS - Find security risks before attackers do.',
   description:
     'ONUS runs deterministic, verifiable vulnerability assessments. Evidence decides; AI only explains.',
 }
 
 export const viewport: Viewport = {
-  colorScheme: 'dark',
-  themeColor: '#030304',
+  colorScheme: 'light',
+  themeColor: '#f6f3ec',
   width: 'device-width',
   initialScale: 1,
   // Extend under the notch / Dynamic Island so full-bleed canvases fill the
@@ -49,7 +51,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${orbitron.variable} ${jbMono.variable} ${inter.variable}`}>
+    <html
+      lang="en"
+      className={`${instrumentSerif.variable} ${instrumentSans.variable} ${jbMono.variable}`}
+    >
       <body className="min-h-screen font-sans antialiased">
         <AuthGate>{children}</AuthGate>
       </body>

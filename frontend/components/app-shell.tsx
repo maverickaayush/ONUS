@@ -21,7 +21,10 @@ import { OnusMark } from './ui'
 import { cn } from '@/lib/format'
 
 const NAV = [
-  { href: '/', label: 'New Scan', icon: FilePlus2, match: (p: string) => p === '/' },
+  // The form moved to /scan/new when '/' became the marketing landing. The
+  // match arm was equally stale: '/' renders chrome-free, so a rail item that
+  // only highlighted on '/' could never show as active at all.
+  { href: '/scan/new', label: 'New Scan', icon: FilePlus2, match: (p: string) => p === '/scan/new' },
   // "Scan Status" is a placeholder destination - it resolves to a real status
   // page for a scan literally named `demo` (preserving the existing quirk).
   {
@@ -33,9 +36,10 @@ const NAV = [
   { href: '/scans', label: 'Scans', icon: LayoutList, match: (p: string) => p.startsWith('/scans') },
 ]
 
-// Auth routes render full-bleed (their own TangleCanvas backdrop), without the
-// command-center rail / ambient / grain overlays.
-const AUTH_ROUTES = ['/sign-in', '/sign-up']
+// Routes that render full-bleed, without the operator rail / ambient / grain
+// overlays: the auth screens (own backdrop) and the marketing landing (own
+// sticky nav + footer).
+const AUTH_ROUTES = ['/', '/sign-in', '/sign-up']
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
