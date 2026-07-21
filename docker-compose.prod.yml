@@ -28,6 +28,12 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # AOF persistence: a droplet redeploy/crash must not log out every hosted
+    # session or drop in-flight queue/rate-limit state. everysec = durable
+    # without per-write fsync latency.
+    command: redis-server --appendonly yes --appendfsync everysec
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -59,11 +65,19 @@ services:
       MODAL_TOKEN_SECRET: ${MODAL_TOKEN_SECRET}
       DATABASE_URL: postgresql://vapt:${POSTGRES_PASSWORD}@postgres:5432/vapt
       REDIS_URL: redis://redis:6379/0
-      SECRET_KEY: ${SECRET_KEY:-change_me}
+      SECRET_KEY: ${SECRET_KEY:?set a strong SECRET_KEY in .env (python -c "import secrets; print(secrets.token_urlsafe(48))")}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
-      MAX_CONCURRENT_SCANS: 3
+      # Sized for the production droplet's real constraints (1 vCPU / 1.9GB),
+      # not a generic default. Raising this raises database/pool pressure in
+      # lockstep (see database.py), so it is deliberately explicit here.
+      MAX_CONCURRENT_SCANS: 5
     ports:
-      - "8000:8000"            # the ONLY public port - front it with TLS
+      # Loopback-only. The API is reached exclusively through the TLS reverse
+      # proxy on the same host; binding 0.0.0.0 would expose it directly on the
+      # droplet's public interface, bypassing TLS entirely. This encodes what
+      # production has actually been running - it previously existed only as an
+      # untracked edit to this file on the box.
+      - "127.0.0.1:8000:8000"
     command: >
       sh -c "cd /app && alembic upgrade head &&
              cd /app/backend && uvicorn main:app --host 0.0.0.0 --port 8000"
@@ -91,10 +105,21 @@ services:
       MODAL_TOKEN_SECRET: ${MODAL_TOKEN_SECRET}
       DATABASE_URL: postgresql://vapt:${POSTGRES_PASSWORD}@postgres:5432/vapt
       REDIS_URL: redis://redis:6379/0
-      MAX_CONCURRENT_SCANS: 3
+      # Same secret as the backend — the worker runs the same startup security
+      # check and must not fall back to the weak default in a production posture.
+      SECRET_KEY: ${SECRET_KEY:?set a strong SECRET_KEY in .env (python -c "import secrets; print(secrets.token_urlsafe(48))")}
+      # Sized for the production droplet's real constraints (1 vCPU / 1.9GB),
+      # not a generic default. Raising this raises database/pool pressure in
+      # lockstep (see database.py), so it is deliberately explicit here.
+      MAX_CONCURRENT_SCANS: 5
     # Threads pool (NOT gevent - gevent breaks the Playwright verifier). Dispatch
     # to Modal is I/O-bound, so high concurrency is cheap.
-    command: celery -A tasks.celery_app worker -P threads -c 40 --loglevel=info
+    # Thread concurrency matched to MAX_CONCURRENT_SCANS above: up to 5 scans x
+    # 8 modules plus finalize/verify headroom on a 1 vCPU / 1.9GB droplet. These
+    # are I/O-bound subprocess waits, not CPU work, which is why a thread count
+    # well above the core count is correct here.
+    command: celery -A tasks.celery_app worker -P threads -c 56 --loglevel=info
 
 volumes:
   postgres_data:
+  redis_data:
