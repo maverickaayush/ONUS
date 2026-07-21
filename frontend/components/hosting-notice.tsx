@@ -14,7 +14,7 @@ export function HostingNotice() {
         href="https://github.com/maverickaayush/ONUS"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-accent hover:underline"
+        className="text-accent underline"
       >
         open source
       </a>{' '}
@@ -24,7 +24,7 @@ export function HostingNotice() {
         href="https://github.com/maverickaayush/ONUS"
         target="_blank"
         rel="noopener noreferrer"
-        className="text-accent hover:underline"
+        className="text-accent underline"
       >
         support the repo
       </a>{' '}
