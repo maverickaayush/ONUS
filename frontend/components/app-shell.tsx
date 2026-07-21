@@ -2,8 +2,9 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
+import { useEffect, useState } from 'react'
 import { Activity, FilePlus2, LayoutList, LogOut } from 'lucide-react'
-import { logout } from '@/lib/api'
+import { getAuthProviders, logout } from '@/lib/api'
 import { trackEvent } from '@/lib/analytics'
 
 // GitHub mark inline (lucide dropped its brand icons); currentColor so it
@@ -43,6 +44,13 @@ const AUTH_ROUTES = ['/', '/sign-in', '/sign-up']
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
+  // Sign-out is a hosted-only affordance. Self-hosted (require_auth=false) has
+  // no session to end; a button that does nothing reads as broken, and in the
+  // trimmed public build /sign-in does not exist for it to redirect to.
+  const [hosted, setHosted] = useState(false)
+  useEffect(() => {
+    getAuthProviders().then((p) => setHosted(p.require_auth)).catch(() => setHosted(false))
+  }, [])
   if (AUTH_ROUTES.some((r) => pathname === r || pathname.startsWith(r + '/'))) {
     return <>{children}</>
   }
@@ -155,7 +163,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <GithubMark className="h-[18px] w-[18px] shrink-0" />
             </a>
-            {/* Sign out - clears the session and returns to /sign-in. */}
+            {/* Sign out - hosted only; clears the session and returns to /sign-in. */}
+            {hosted && (
             <button
               type="button"
               onClick={handleLogout}
@@ -168,6 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 Sign out
               </span>
             </button>
+            )}
           </div>
         </nav>
 
