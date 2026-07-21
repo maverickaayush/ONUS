@@ -351,6 +351,13 @@ export interface AuthProviders {
   password: boolean
   google: boolean
   github: boolean
+  /**
+   * True on the hosted tier (REQUIRE_AUTH=true), false self-hosted. The only
+   * reliable discriminator: google/github being false is ambiguous, because a
+   * hosted instance with no OAuth app configured reports the same. Drives both
+   * route guarding and whether the scan-mode toggle is offered.
+   */
+  require_auth: boolean
 }
 
 export async function getAuthProviders(): Promise<AuthProviders> {
@@ -358,7 +365,8 @@ export async function getAuthProviders(): Promise<AuthProviders> {
     const res = await fetch('/api/auth/providers', authInit)
     return await handle<AuthProviders>(res)
   } catch {
-    return { password: true, google: false, github: false }
+    // Unreachable backend: assume self-hosted (no hosted-only UI is shown).
+    return { password: true, google: false, github: false, require_auth: false }
   }
 }
 

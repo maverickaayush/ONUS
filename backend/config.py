@@ -13,6 +13,13 @@ class Settings(BaseSettings):
     OLLAMA_URL: str = "http://localhost:11434"
     SECRET_KEY: str = "change-me-in-production"
     ALLOWED_HOSTS: str = "localhost,127.0.0.1"
+    # Deployment posture. 'development' (default) is the self-hosted, localhost,
+    # single-operator path — weak/default secrets only warn, so a fresh clone
+    # `docker compose up` still boots. 'production' (or any REQUIRE_AUTH /
+    # SESSION_COOKIE_SECURE hosted signal) makes validate_startup_security()
+    # REFUSE to boot on a default SECRET_KEY or the shipped Postgres password —
+    # a documented warning turned into an enforced guarantee. See main.py.
+    ONUS_ENV: str = "development"
     # Remote ZAP daemon (Docker sidecar). Empty = run a local ZAP process
     # instead (native dev workflow) — see tasks/webscan.py.
     ZAP_URL: str = ""
@@ -52,8 +59,9 @@ class Settings(BaseSettings):
     #   'local'  - in-process subprocess tools (local Docker dev; needs the
     #              'full' Dockerfile target with all scanner binaries installed).
     #   'modal'  - dispatched to per-module Modal functions (production); the
-    #              Oracle backend image then needs none of the amd64 scanner
-    #              binaries (arm64-clean 'backend' target).
+    #              orchestrator backend image then needs none of the scanner
+    #              binaries (slim 'backend' target; the DigitalOcean x86_64
+    #              droplet only orchestrates, it never runs a scanner tool).
     SCANNER_BACKEND: str = "local"
     # Deployed Modal app name that tasks/dispatch.py looks scanner functions up
     # in (modal.Function.from_name). Only used when SCANNER_BACKEND='modal'.
@@ -98,6 +106,17 @@ class Settings(BaseSettings):
     REQUIRE_AUTH: bool = False
     # Server-side password policy (the frontend meter is cosmetic only).
     PASSWORD_MIN_LENGTH: int = 10
+
+    # ── Admin analytics dashboard (LOCAL-DEV-ONLY, private) ─────────────────
+    # Master gate for /api/admin/*. Fail-closed and impossible in production:
+    # the router is mounted ONLY when this is true AND is_production() is false
+    # (see main.py); require_admin re-checks both per request plus loopback-only.
+    # Missing/false  => the routes DO NOT EXIST (404).
+    # Production      => is_production() is True (REQUIRE_AUTH/SESSION_COOKIE_SECURE
+    #                    are set there), so the dashboard can never appear even if
+    #                    this flag were set by accident.
+    # Enable it ONLY in a local, uncommitted .env.
+    ENABLE_LOCAL_ADMIN: bool = False
 
     # Browser session: opaque token in an HttpOnly cookie, mapped to a user in
     # Redis (session:<token> -> user_id, with TTL). No JWT, no localStorage.
@@ -166,3 +185,165 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+# Secrets that ship in the repo as placeholders. If any of these survives into a
+# production boot the deployment is unsafe, so validate_startup_security() below
+# refuses to start. Kept as a set (not a regex) so it's obvious what's blocked.
+_KNOWN_WEAK_SECRETS = {
+    "change-me-in-production",
+    "change_me_in_production",
+    "change_me_to_a_long_random_string",
+    "change_me",
+    "change-me",
+}
+_KNOWN_WEAK_DB_PASSWORDS = ("vapt_secure_2025",)
+
+
+def _secret_is_weak() -> bool:
+    s = settings.SECRET_KEY.strip()
+    return s in _KNOWN_WEAK_SECRETS or "change" in s.lower() or len(s) < 32
+
+
+def _db_password_is_weak() -> bool:
+    return any(pw in settings.DATABASE_URL for pw in _KNOWN_WEAK_DB_PASSWORDS)
+
+
+def is_production() -> bool:
+    """A production/exposed posture — the only mode where weak secrets are fatal.
+
+    Any one signal is enough: an explicit ONUS_ENV, hosted auth being on, or a
+    cross-site Secure cookie (which only makes sense behind TLS). Self-hosted
+    localhost defaults hit none of these, so `docker compose up` still boots.
+    """
+    return (
+        settings.ONUS_ENV.strip().lower() in {"production", "prod"}
+        or settings.REQUIRE_AUTH
+        or settings.SESSION_COOKIE_SECURE
+    )
+
+
+def admin_blocked_posture() -> bool:
+    """Postures where the LOCAL admin dashboard must NEVER appear — a TLS/exposed
+    deployment. Deliberately NARROWER than is_production(): REQUIRE_AUTH alone
+    does NOT block, because the local dev stack turns REQUIRE_AUTH on to exercise
+    the hosted auth UI. The signals that only a real exposed deployment sets are
+    a Secure session cookie (implies cross-site TLS) or an explicit production
+    ONUS_ENV — neither is ever set on a local machine. Production (the droplet)
+    sets SESSION_COOKIE_SECURE=true, so the dashboard stays invisible there.
+    """
+    return (
+        settings.SESSION_COOKIE_SECURE
+        or settings.ONUS_ENV.strip().lower() in {"production", "prod"}
+    )
+
+
+# Marks a key this process generated for self-hosted use. Prefixed so a key that
+# leaks into a hosted deployment is detectable and rejected there, rather than
+# silently becoming the thing that signs real sessions.
+_AUTOGEN_PREFIX = "onus-autogen-"
+
+
+def _secret_key_file() -> "Path":
+    from pathlib import Path
+
+    return Path(__file__).resolve().parent.parent / ".secret_key"
+
+
+def secret_is_autogenerated() -> bool:
+    return settings.SECRET_KEY.strip().startswith(_AUTOGEN_PREFIX)
+
+
+def ensure_secret_key() -> None:
+    """Self-hosted convenience: generate a SECRET_KEY on first boot.
+
+    When REQUIRE_AUTH is off there are no accounts, no sessions and no cookies to
+    forge, so the key protects nothing. Making a newcomer hand-generate one was
+    pure friction on the `clone -> docker compose up` path, and shipping a
+    placeholder meant every self-hosted instance ran the same value.
+
+    Deliberately does nothing in a production posture: there, a real operator
+    must set SECRET_KEY explicitly and validate_startup_security() still refuses
+    to boot without it. Also does nothing if a strong key is already set.
+
+    The key persists to a gitignored .secret_key beside the app. In a container
+    that file lives on the writable layer, so recreating the container
+    regenerates it - harmless when REQUIRE_AUTH is off, since nothing signed
+    with the old key outlives the container.
+    """
+    import logging
+
+    log = logging.getLogger("onus.startup")
+    if not _secret_is_weak():
+        return  # operator set a real key; never override it
+    if is_production():
+        return  # production must be explicit - the guard below will refuse to boot
+
+    path = _secret_key_file()
+    try:
+        existing = path.read_text().strip() if path.exists() else ""
+        if existing:
+            settings.SECRET_KEY = existing
+            return
+        import secrets as _secrets
+
+        value = _AUTOGEN_PREFIX + _secrets.token_urlsafe(48)
+        path.write_text(value)
+        try:
+            path.chmod(0o600)
+        except OSError:
+            pass  # non-POSIX or restrictive FS; the key is still process-local
+        settings.SECRET_KEY = value
+        log.info(
+            "Generated a SECRET_KEY for self-hosted use and saved it to %s. "
+            "This is fine for a single-operator local instance. Set SECRET_KEY "
+            "explicitly before exposing this deployment or enabling REQUIRE_AUTH.",
+            path,
+        )
+    except OSError as e:
+        # Read-only FS: fall through on the in-memory default. The guard below
+        # still warns, and self-hosted has nothing to protect.
+        log.warning("Could not persist a generated SECRET_KEY (%s); using an ephemeral one.", e)
+        import secrets as _secrets
+
+        settings.SECRET_KEY = _AUTOGEN_PREFIX + _secrets.token_urlsafe(48)
+
+
+def validate_startup_security() -> None:
+    """Fail hard on unsafe production secrets; warn (never block) self-hosted.
+
+    Called once at process start by main.py (API) and celery_app.py (worker) so
+    both entrypoints enforce the same contract. Idempotent and side-effect-free
+    apart from logging / raising.
+    """
+    import logging
+
+    log = logging.getLogger("onus.startup")
+    problems = []
+    if _secret_is_weak():
+        problems.append(
+            "SECRET_KEY is a default/placeholder or too short (<32 chars). "
+            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+        )
+    if _db_password_is_weak():
+        problems.append(
+            "DATABASE_URL still contains the shipped placeholder Postgres password "
+            "(vapt_secure_2025). Set a strong POSTGRES_PASSWORD."
+        )
+    if secret_is_autogenerated() and is_production():
+        problems.append(
+            "SECRET_KEY was auto-generated for self-hosted use and must not be "
+            "reused in a production posture. Set an explicit SECRET_KEY."
+        )
+
+    if not problems:
+        return
+
+    if is_production():
+        raise RuntimeError(
+            "Refusing to start with insecure secrets in a production posture "
+            f"(ONUS_ENV={settings.ONUS_ENV}, REQUIRE_AUTH={settings.REQUIRE_AUTH}). "
+            "Fix these and restart:\n  - " + "\n  - ".join(problems)
+        )
+    for p in problems:
+        log.warning("INSECURE DEFAULT (ok for local self-hosted, NOT for a public deployment): %s", p)

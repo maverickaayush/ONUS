@@ -17,6 +17,12 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    # AOF persistence so a restart/redeploy doesn't drop Celery task state,
+    # rate-limit counters, or (hosted) sessions. everysec = durable without the
+    # fsync-per-write latency of 'always'.
+    command: redis-server --appendonly yes --appendfsync everysec
+    volumes:
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -50,7 +56,8 @@ services:
       context: .
       dockerfile: backend/Dockerfile
       # 'full' = base backend + all scanner binaries, for local SCANNER_BACKEND=
-      # local. Production Oracle builds the slim arm64 'backend' target instead.
+      # local. Production (the DigitalOcean droplet, x86_64) builds the slim
+      # 'backend' target instead — see docker-compose.prod.yml.
       target: full
     restart: unless-stopped
     depends_on:
@@ -91,6 +98,11 @@ services:
       REDIS_URL: redis://redis:6379/0
       OLLAMA_URL: http://host.docker.internal:11434
       ZAP_URL: http://zap:8090
+      # The worker runs validate_startup_security() via tasks/celery_app.py, the
+      # same guard the API runs. Without SECRET_KEY here it saw the placeholder
+      # default and refused to start whenever REQUIRE_AUTH=true - a crash loop
+      # in which no scan ever leaves the queue, because nothing consumes it.
+      SECRET_KEY: ${SECRET_KEY:-change_me_in_production}
       # Same host dir the zap service writes session data to (below) - lets
       # _finalize() prune a completed scan's session files. Read-write since
       # pruning deletes files; matches config.py's ZAP_SESSIONS_DIR default.
@@ -367,5 +379,6 @@ services:
 
 volumes:
   postgres_data:
+  redis_data:     # Redis AOF file (append-only persistence, see redis service)
   ollama_data:    # kept for a future containerized-Ollama migration; unused while Ollama runs natively
   dvwp_wp:

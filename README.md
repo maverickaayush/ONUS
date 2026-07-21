@@ -97,14 +97,18 @@ modules → Ollama (Qwen 2.5 7B) → WeasyPrint PDF + dashboard. Full details in
 ## Prerequisites
 
 - Docker + Docker Compose v2
-- ~6GB free disk for the core image build (the backend image bundles Nuclei
-  templates and a headless Chromium via Playwright, adding ~1.5GB on top of
-  the base Python image)
+- **~8GB free disk.** The built images total ~6.8GB (backend and worker are
+  ~3.25GB each - they bundle Nuclei templates and a headless Chromium via
+  Playwright - plus a ~270MB frontend), and the build itself needs headroom
+  on top.
+- **~6GB free RAM.** The ZAP sidecar alone is capped at 4GB (`mem_limit: 4g`),
+  and Postgres, Redis, the API, the worker and the frontend run alongside it.
+- First build takes roughly 10-15 minutes on a decent connection.
 
 ## Quick start
 
-> Needs ~6GB free disk for the first `docker compose up` (Nuclei templates +
-> headless Chromium add ~1.5GB on top of the base image) - see Prerequisites above.
+> See Prerequisites above: ~8GB disk and ~6GB RAM, and expect a 10-15 minute
+> first build.
 
 ```bash
 cp .env.example .env
@@ -204,11 +208,15 @@ Env vars, set via `.env` (copied from `.env.example`):
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | FastAPI allowed hosts |
 | `OLLAMA_URL` | `http://host.docker.internal:11434` | Where the backend/worker reach Ollama |
 | `SCAN_TIMEOUT_MULTIPLIER` | `1.5` | Scales every module's tool/Celery timeout - real-world targets are slower than lab targets; drop to `1.0` for lab-tuned timings |
-| `MAX_CONCURRENT_SCANS` | `5` | Concurrent-scan cap (resource-exhaustion guard, also sizes the DB connection pool) |
+| `MAX_CONCURRENT_SCANS` | `3` | Concurrent-scan cap (resource-exhaustion / target-politeness guard, also sizes the DB connection pool) |
+| `ONUS_ENV` | `development` | `development` (self-hosted localhost — weak secrets only warn) or `production` (weak `SECRET_KEY`/Postgres password become a hard boot failure) |
 
 **The `POSTGRES_PASSWORD`/`SECRET_KEY` defaults above are demo-only** -
 they're fine for a local/personal instance but change both before deploying
-anywhere reachable by anyone else.
+anywhere reachable by anyone else. This is now *enforced*, not just advised:
+set `ONUS_ENV=production` (or turn on hosted auth) and the backend **refuses to
+start** while either is still a default/placeholder. Generate a strong key with
+`python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 
 **Hosted-only features are off by default.** `REQUIRE_AUTH` (accounts / OAuth
 sign-in) and `HOSTED_QUEUE_ENABLED` (scan queue) both default to `false` and
