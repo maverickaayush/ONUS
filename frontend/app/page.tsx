@@ -1,5 +1,5 @@
-import { NewScan } from '@/components/new-scan'
+import { Landing } from '@/components/landing'
 
 export default function Page() {
-  return <NewScan />
+  return <Landing />
 }
