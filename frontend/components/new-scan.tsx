@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import {
   ApiError,
+  getAuthProviders,
   getScanModules,
   submitScan,
   targetAuthorizationRequired,
@@ -25,6 +26,7 @@ import { trackEvent } from '@/lib/analytics'
 import { MagneticButton, ModuleIcon, Panel, Spinner } from './ui'
 import { TargetClearance } from './target-clearance'
 import { HostingNotice } from './hosting-notice'
+import { Plate } from './decor'
 
 const DOMAIN_RE =
   /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$/
@@ -44,8 +46,31 @@ function isPublicIpv4(v: string): boolean {
   return true
 }
 
+// Hostnames that resolve to the local machine or a private network. DOMAIN_RE
+// alone accepted these (`foo.localhost` matched: labels + an alphabetic TLD), so
+// the request was dispatched and only the backend refused it. The product claims
+// private ranges are refused BEFORE a job is queued, so the client must hold the
+// same line rather than leaving it to the server.
+const BLOCKED_HOSTNAMES = ['localhost']
+const BLOCKED_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa']
+
+function isBlockedHostname(v: string): boolean {
+  const h = v.toLowerCase().replace(/\.$/, '') // tolerate a trailing FQDN dot
+  return BLOCKED_HOSTNAMES.includes(h) || BLOCKED_SUFFIXES.some((sfx) => h.endsWith(sfx))
+}
+
+// IPv6 loopback (::1), unspecified (::), link-local (fe80::/10) and unique-local
+// (fc00::/7). Bare IPv6 is not an accepted target today; this is a guard against
+// it ever becoming one silently.
+function isBlockedIpv6(v: string): boolean {
+  const h = v.toLowerCase().replace(/^\[|\]$/g, '')
+  if (!h.includes(':')) return false
+  return h === '::1' || h === '::' || h.startsWith('fe80:') || /^f[cd][0-9a-f]{2}:/.test(h)
+}
+
 function isValidTarget(v: string): boolean {
   const t = v.trim()
+  if (!t || isBlockedHostname(t) || isBlockedIpv6(t)) return false
   return DOMAIN_RE.test(t) || isPublicIpv4(t)
 }
 
@@ -60,6 +85,16 @@ export function NewScan() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   // Scan mode + pending target-authorization overlay (hosted). Default 'full'
   // preserves the classic behavior; the backend gates active scans regardless.
+  // Quick is the default: it is passive, finishes in minutes, and completes
+  // unattended. Full runs the active modules and can park at an operator
+  // decision if one times out, which is a poor first experience for someone
+  // who just cloned the repo. Full stays one click away.
+  // Product decision: the mode toggle is a HOSTED-only affordance. Self-hosted
+  // is full-scan only - that operator owns the target and wants the complete
+  // assessment - so no toggle renders and 'full' is submitted explicitly rather
+  // than relying on the backend default, which must not be able to change this
+  // behaviour silently.
+  const [hosted, setHosted] = useState<boolean | null>(null)
   const [scanMode, setScanMode] = useState<ScanMode>('full')
   const [clearanceTarget, setClearanceTarget] = useState<string | null>(null)
 
@@ -79,6 +114,13 @@ export function NewScan() {
     getScanModules()
       .then(setModules)
       .catch(() => setModules([]))
+    getAuthProviders()
+      .then((p) => {
+        setHosted(p.require_auth)
+        // Self-hosted never offers a choice; pin the request to full.
+        if (!p.require_auth) setScanMode('full')
+      })
+      .catch(() => setHosted(false))
   }, [])
 
   const domainTouched = domain.trim().length > 0
@@ -150,7 +192,18 @@ export function NewScan() {
     }
   }
 
+  // Decor lives in the wrapper's side margins, outside the 640px form column,
+  // and is gated to 2xl so it only appears where there is genuine empty space.
   return (
+    <div className="relative w-full overflow-x-clip">
+      {/* Survey and inspection instruments - the page's own subject. Side
+          margins only, clear of the 640px form column. */}
+      <Plate src="magnifier-blueprint" rotate={5} opacity={0.24} delay={0}
+        className="right-[2%] top-[40%] hidden h-[440px] w-[440px] -translate-y-1/2 2xl:block" />
+      <Plate src="theodolite" rotate={-7} opacity={0.24} delay={3}
+        className="left-[2%] top-[16%] hidden h-[360px] w-[360px] 2xl:block" />
+      <Plate src="compass-dividers" rotate={6} opacity={0.22} delay={6}
+        className="bottom-[8%] left-[5%] hidden h-[320px] w-[320px] 2xl:block" />
     <div className="mx-auto flex min-h-screen w-full max-w-[640px] flex-col justify-center px-6 py-20">
       <header className="mb-8 flex flex-col items-center text-center onus-fade-up">
         <TargetReticle locked={domainValid} />
@@ -211,11 +264,13 @@ export function NewScan() {
               : 'Enter the exact host you are authorized to scan.'}
           </p>
 
-          {/* Scan mode */}
+          {/* Scan mode - hosted only. Rendered once we know which tier we are;
+              self-hosted shows nothing here and submits mode='full'. */}
+          {hosted === true && (
           <div className="mb-4 mt-1 grid grid-cols-2 gap-2.5">
             {([
-              ['quick', 'Quick Assessment', 'Fast passive security assessment. No target verification required.'],
-              ['full', 'Full VAPT Scan', 'Complete active security assessment. Target authorization required.'],
+              ['quick', 'Quick Assessment', 'Fast passive assessment, usually done in a few minutes. No target verification required.'],
+              ['full', 'Full VAPT Scan', 'Complete active assessment. Typically ~30 minutes and may pause for a decision. Target authorization required.'],
             ] as const).map(([m, title, desc]) => (
               <button
                 key={m}
@@ -238,6 +293,7 @@ export function NewScan() {
               </button>
             ))}
           </div>
+          )}
 
           {/* Authorization - the one amber (legal/policy) affordance */}
           <label
@@ -458,6 +514,7 @@ export function NewScan() {
           }}
         />
       )}
+    </div>
     </div>
   )
 }
