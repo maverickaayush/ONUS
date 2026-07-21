@@ -14,15 +14,18 @@ import { OAuthButtons } from '@/components/hud/oauth-buttons'
 import { OtpInput } from '@/components/auth-ui'
 import { HostingNotice } from '@/components/hosting-notice'
 
-const CYAN = '#00F0FF'
-const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'LINK FAILURE — backend unreachable.')
+const CYAN = 'var(--color-accent)'
+const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'Cannot reach the server. Check your connection and try again.')
 
 // Where to go after a successful login: the ?next= destination if it's a safe
-// same-origin path, else the dashboard. Blocks open-redirects (//evil, http://).
+// same-origin path, else /scan/new. Starting a scan is what someone signs in
+// to do; an empty scans list is a worse first screen. The ?next= arm is
+// unchanged, so a deep link the auth guard bounced still wins.
+// Blocks open-redirects (//evil, http://).
 function nextTarget(): string {
-  if (typeof window === 'undefined') return '/scans'
+  if (typeof window === 'undefined') return '/scan/new'
   const n = new URLSearchParams(window.location.search).get('next')
-  return n && n.startsWith('/') && !n.startsWith('//') ? n : '/scans'
+  return n && n.startsWith('/') && !n.startsWith('//') ? n : '/scan/new'
 }
 
 export default function SignInTerminal() {
@@ -67,17 +70,17 @@ export default function SignInTerminal() {
   }
 
   return (
-    <TerminalShell subtitle="Authentication Terminal" verified={phase === 'verified'}>
+    <TerminalShell subtitle="Sign in to your account" verified={phase === 'verified'}>
       <TerminalError>{error}</TerminalError>
       {phase === 'verified' ? (
         <div className="py-6 text-center">
-          <p className="font-mono text-[12px] uppercase tracking-[0.3em]" style={{ color: CYAN }}>Access Granted</p>
-          <p className="mt-2 font-mono text-[10px] text-white/40">Routing to command center…</p>
+          <p className="text-[17px] font-bold text-ink">Signed in</p>
+          <p className="mt-2 text-[13.5px] text-ink-dim">Taking you to your dashboard…</p>
         </div>
       ) : phase === 'otp' ? (
         <form onSubmit={(e) => e.preventDefault()}>
-          <p className="mb-4 font-mono text-[11px] leading-relaxed text-white/45">
-            IDENTITY UNVERIFIED · signature code dispatched to {email}.
+          <p className="mb-4 text-[13.5px] leading-relaxed text-ink-dim">
+            Your email is not verified yet. We sent a six-digit code to {email}.
           </p>
           <OtpInput onComplete={onOtp} disabled={busy} />
         </form>
@@ -85,11 +88,11 @@ export default function SignInTerminal() {
         <>
           <OAuthButtons />
           <form onSubmit={onLogin}>
-            <KineticField label="Operator ID" id="email" type="email" required autoComplete="email" placeholder="operator@domain.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <KineticPassword label="Passphrase" id="password" required placeholder="••••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
-            <ScrambleButton type="submit" label={busy ? 'AUTHENTICATING' : 'AUTHENTICATE'} disabled={busy} />
-            <p className="mt-5 text-center font-mono text-[11px] text-white/35">
-              NO CREDENTIALS? <a href="/sign-up" style={{ color: CYAN }}>INITIALIZE ACCOUNT</a>
+            <KineticField label="Email" id="email" type="email" required autoComplete="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <KineticPassword label="Password" id="password" required placeholder="••••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <ScrambleButton type="submit" label={busy ? 'Signing in…' : 'Sign in'} disabled={busy} />
+            <p className="mt-5 text-center text-[13.5px] text-ink-dim">
+              No account yet? <a href="/sign-up" className="underline" style={{ color: CYAN }}>Create one</a>
             </p>
           </form>
           <HostingNotice />

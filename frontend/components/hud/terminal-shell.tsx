@@ -1,90 +1,54 @@
 'use client'
 
 /**
- * Shared ONUS terminal chrome for the auth pages (/sign-in, /sign-up) so both
- * are the same security appliance: cold boot, targeting-reticle cursor, ONUS
- * emblem anchor + wireframe, brutalist card with cyan corner mounts, peripheral
- * HUD, firmware footer. Pages supply only the form as children + drive `verified`.
+ * Shared ONUS auth chrome for /sign-in and /sign-up, so both read as the same
+ * surface: ONUS emblem anchor, neo-brutalist card on printed paper, footer
+ * attribution. Pages supply only the form as children + drive `verified`.
+ *
+ * DIRECTION C note: the previous build wrapped this in a cold-boot HUD (particle
+ * canvas, targeting-reticle cursor, hex stream, oscilloscope, giant wireframe
+ * emblem). Those were decoration tied to the dark console language and are gone;
+ * every functional element (submit, error slot, verified state) is preserved.
  */
-import { ReactNode, useEffect, useRef, useState } from 'react'
+import { ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { OnusMark } from '@/components/ui'
-import { OnusCanvas } from './onus-canvas'
-import { TargetingReticle } from './targeting-reticle'
-import { BootSequence } from './boot-sequence'
-import { AmbientTelemetry, HexStream, TypingOscilloscope } from './hud-chrome'
-import { ONUS_EMBLEM_PATH, ONUS_EMBLEM_VIEWBOX } from './emblem'
+import { Plate, Seal } from '@/components/decor'
 
-const CYAN = '#00F0FF'
-
-// AUTHENTICATE / INITIALIZE button with hover text-scramble.
-const CHARS = '!<>-_\\/[]{}=+*^?#________ABCDEF0123456789'
+/**
+ * Primary auth action. Previously scrambled its own label through a random
+ * character set on hover - a HUD-era effect that turned sentence-case copy
+ * ("Sign in") into noise and read as a rendering glitch. Now a plain button;
+ * the name is kept because both auth pages import it.
+ */
 export function ScrambleButton({ label, disabled, onClick, type = 'button' }: {
   label: string; disabled?: boolean; onClick?: () => void; type?: 'button' | 'submit'
 }) {
-  const [text, setText] = useState(label)
-  const raf = useRef(0)
-  useEffect(() => { setText(label); return () => cancelAnimationFrame(raf.current) }, [label])
-  const scramble = () => {
-    let frame = 0
-    cancelAnimationFrame(raf.current)
-    const run = () => {
-      frame++
-      setText(label.split('').map((c, i) => (c === ' ' ? ' ' : i < frame / 2 ? c : CHARS[Math.floor(Math.random() * CHARS.length)])).join(''))
-      if (frame / 2 < label.length) raf.current = requestAnimationFrame(run)
-      else setText(label)
-    }
-    run()
-  }
-  const stop = () => { cancelAnimationFrame(raf.current); setText(label) }
   return (
     <button
       type={type}
       disabled={disabled}
       onClick={onClick}
-      onMouseEnter={scramble}
-      onMouseLeave={stop}
-      className="onus-auth-btn mt-2 w-full rounded-none py-3 font-mono text-[13px] font-600 uppercase tracking-[0.28em] transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+      className="onus-auth-btn mt-3 w-full rounded-[6px] py-3.5 text-[15px] font-bold disabled:cursor-not-allowed disabled:opacity-40"
     >
-      {text}
+      {label}
     </button>
-  )
-}
-
-function CornerMounts() {
-  return (
-    <>
-      {['left-0 top-0', 'right-0 top-0', 'left-0 bottom-0', 'right-0 bottom-0'].map((p) => (
-        <span key={p} className={`absolute ${p} h-[6px] w-[6px]`} style={{ background: CYAN, boxShadow: `0 0 6px ${CYAN}` }} />
-      ))}
-    </>
   )
 }
 
 function EmblemHeader({ subtitle, verified }: { subtitle: string; verified?: boolean }) {
   return (
-    <div className="mb-6 flex flex-col items-center">
-      <div className="relative flex h-16 w-16 items-center justify-center">
-        {verified && (
-          <motion.span
-            className="absolute inset-[-8px] rounded-full border"
-            style={{ borderColor: CYAN, borderTopColor: 'transparent' }}
-            initial={{ rotate: 0, opacity: 0 }}
-            animate={{ rotate: 360, opacity: 1 }}
-            transition={{ duration: 1.2, ease: 'linear', repeat: Infinity }}
-          />
-        )}
-        <motion.div
-          animate={verified ? { scale: [1, 1.12, 1], filter: [`drop-shadow(0 0 0px ${CYAN})`, `drop-shadow(0 0 14px ${CYAN})`, `drop-shadow(0 0 6px ${CYAN})`] } : {}}
-          transition={{ duration: 1, repeat: verified ? Infinity : 0 }}
-        >
-          <OnusMark className="h-11 w-11" style={{ color: CYAN }} />
-        </motion.div>
-      </div>
-      <h1 className="mt-4 font-display text-[20px] font-700 uppercase tracking-[0.32em] text-white" style={{ textShadow: '0 0 18px rgba(0,240,255,0.25)' }}>
-        ONUS
-      </h1>
-      <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.38em] text-white/40">{subtitle}</p>
+    <div className="mb-8 flex flex-col items-center">
+      <motion.span
+        className="flex h-16 w-16 items-center justify-center rounded-[8px] border-2 border-border bg-lime"
+        style={{ boxShadow: 'var(--shadow-hard-lg)' }}
+        animate={verified ? { rotate: [0, -4, 4, 0] } : {}}
+        transition={{ duration: 0.9, repeat: verified ? Infinity : 0 }}
+      >
+        <OnusMark className="h-8 w-8 text-ink" />
+      </motion.span>
+      <h1 className="display mt-6 text-[38px] leading-none text-ink">ONUS</h1>
+      <p className="mt-3 text-[15px] text-ink-dim">{subtitle}</p>
     </div>
   )
 }
@@ -92,54 +56,54 @@ function EmblemHeader({ subtitle, verified }: { subtitle: string; verified?: boo
 export function TerminalShell({ subtitle, verified, children }: {
   subtitle: string; verified?: boolean; children: ReactNode
 }) {
-  const [booted, setBooted] = useState(false)
   return (
+    // sec + sec-lilac supplies the tinted graph-paper overlay every other
+    // section carries. Everything decorative below is static SVG: this page had
+    // a decorative animation break the password field once, so nothing here
+    // animates and reduced-motion is respected by construction.
     <div
-      className="onus-cursor-none relative flex min-h-screen items-center justify-center overflow-hidden"
+      className="sec sec-lilac relative flex min-h-screen items-center justify-center overflow-x-clip"
       style={{
-        paddingLeft: 'max(1rem, env(safe-area-inset-left))',
-        paddingRight: 'max(1rem, env(safe-area-inset-right))',
-        paddingTop: 'env(safe-area-inset-top)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
+        paddingLeft: 'max(1.25rem, env(safe-area-inset-left))',
+        paddingRight: 'max(1.25rem, env(safe-area-inset-right))',
+        paddingTop: 'max(3rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(3.5rem, env(safe-area-inset-bottom))',
       }}
     >
-      <OnusCanvas />
-      <TargetingReticle />
-      <BootSequence onComplete={() => setBooted(true)} />
-      <AmbientTelemetry />
-      <HexStream />
-      <TypingOscilloscope />
+      {/* Three riso plates: greyscale halftone with flat spot-colour blocks
+          beneath, the technique the printed reference uses. Margins only, 2xl,
+          and none within reach of the form or the password field. */}
+      <Plate src="filing-cabinet" rotate={-6} opacity={0.26} delay={0}
+        className="left-[2%] top-1/2 hidden h-[420px] w-[420px] -translate-y-1/2 2xl:block" />
+      <Plate src="old-key" rotate={9} opacity={0.28} delay={2.5}
+        className="right-[3%] top-[12%] hidden h-[300px] w-[300px] 2xl:block" />
+      <Plate src="rotary-phone" rotate={-4} opacity={0.24} delay={5}
+        className="bottom-[6%] right-[6%] hidden h-[300px] w-[300px] 2xl:block" />
 
-      <motion.svg
-        aria-hidden="true"
-        viewBox={`0 0 ${ONUS_EMBLEM_VIEWBOX} ${ONUS_EMBLEM_VIEWBOX}`}
-        className="pointer-events-none fixed left-1/2 top-1/2 -z-[5] h-[130vmin] w-[130vmin] -translate-x-1/2 -translate-y-1/2"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: [0.015, 0.03, 0.015] }}
-        transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
-      >
-        <path d={ONUS_EMBLEM_PATH} fill="none" stroke={CYAN} strokeWidth={2} />
-      </motion.svg>
-
-      <motion.div
-        className="relative z-10 w-full max-w-[420px]"
-        initial={{ opacity: 0, y: 10 }}
-        animate={booted ? { opacity: 1, y: 0 } : { opacity: 0, y: 10 }}
-        transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-      >
+      <div className="relative z-10 w-full max-w-[440px]">
         <EmblemHeader subtitle={subtitle} verified={verified} />
-        <div className="relative rounded-none border p-7 backdrop-blur-xl" style={{ background: 'rgba(0,0,0,0.4)', borderColor: 'rgba(255,255,255,0.1)' }}>
-          <CornerMounts />
-          {children}
+        <div className="relative">
+          {/* Tilted seal tucked behind the card's top-right corner, the way the
+              landing hero uses stickers. Behind the card, clear of every input. */}
+          <Seal className="-right-14 -top-12 z-20 hidden h-[112px] w-[112px] lg:block" rotate={14} />
+          {/* 1.2deg tilt so the card reads as a placed sheet rather than a
+              flat modal. Small enough not to disturb input hit areas. */}
+          <div className="brut relative z-10 p-8" style={{ rotate: '-1.2deg' }}>
+            <div style={{ rotate: '1.2deg' }}>{children}</div>
+          </div>
         </div>
-      </motion.div>
+        <p className="mt-7 text-center text-[13.5px] text-ink-dim">
+          <a href="/" className="border-b-2 border-border pb-0.5 font-semibold text-ink hover:text-accent">
+            Back to onus.
+          </a>
+        </p>
+      </div>
 
       <p
-        className="pointer-events-none fixed z-20 font-mono text-white/25"
+        className="pointer-events-none fixed z-20 font-mono text-[10px] text-ink-faint"
         style={{
-          fontSize: '8px',
-          bottom: 'max(0.5rem, env(safe-area-inset-bottom))',
-          left: 'max(0.5rem, env(safe-area-inset-left))',
+          bottom: 'max(0.6rem, env(safe-area-inset-bottom))',
+          left: 'max(0.75rem, env(safe-area-inset-left))',
         }}
       >
         Developed by maverickaayush | Report by ONUS
@@ -151,7 +115,10 @@ export function TerminalShell({ subtitle, verified, children }: {
 export function TerminalError({ children }: { children: ReactNode }) {
   if (!children) return null
   return (
-    <p role="alert" className="mb-4 rounded-none px-3 py-2 font-mono text-[11px]" style={{ background: 'rgba(255,0,85,0.08)', border: '1px solid rgba(255,0,85,0.25)', color: '#FF0055' }}>
+    <p
+      role="alert"
+      className="mb-5 rounded-[6px] border-2 border-crit bg-crit/[0.08] px-3.5 py-2.5 text-[13px] font-medium text-crit"
+    >
       {children}
     </p>
   )

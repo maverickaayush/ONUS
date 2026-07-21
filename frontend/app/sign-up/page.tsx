@@ -15,14 +15,14 @@ import { OAuthButtons } from '@/components/hud/oauth-buttons'
 import { OtpInput, passwordScore } from '@/components/auth-ui'
 import { HostingNotice } from '@/components/hosting-notice'
 
-const CYAN = '#00F0FF'
-const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'LINK FAILURE — backend unreachable.')
+const CYAN = 'var(--color-accent)'
+const msg = (e: unknown) => (e instanceof ApiError ? e.message : 'Cannot reach the server. Check your connection and try again.')
 
 // Post-auth destination: the ?next= path if safe/same-origin, else the dashboard.
 function nextTarget(): string {
-  if (typeof window === 'undefined') return '/scans'
+  if (typeof window === 'undefined') return '/scan/new'
   const n = new URLSearchParams(window.location.search).get('next')
-  return n && n.startsWith('/') && !n.startsWith('//') ? n : '/scans'
+  return n && n.startsWith('/') && !n.startsWith('//') ? n : '/scan/new'
 }
 
 function SecurityMeter({ value }: { value: string }) {
@@ -31,7 +31,7 @@ function SecurityMeter({ value }: { value: string }) {
     <div className="mb-5 mt-[-8px] flex gap-1.5" aria-hidden="true">
       {[0, 1, 2, 3, 4].map((i) => (
         <span key={i} className="h-[3px] flex-1 rounded-none transition-colors duration-200"
-          style={{ background: i < score ? CYAN : 'rgba(255,255,255,0.08)', boxShadow: i < score ? `0 0 6px ${CYAN}` : 'none' }} />
+          style={{ background: i < score ? CYAN : 'var(--color-line)', boxShadow: 'none' }} />
       ))}
     </div>
   )
@@ -88,23 +88,23 @@ export default function SignUpTerminal() {
   }
 
   return (
-    <TerminalShell subtitle="Initialization Terminal" verified={phase === 'verified'}>
+    <TerminalShell subtitle="Create your account" verified={phase === 'verified'}>
       <TerminalError>{error}</TerminalError>
       {phase === 'verified' ? (
         <div className="py-6 text-center">
-          <p className="font-mono text-[12px] uppercase tracking-[0.3em]" style={{ color: CYAN }}>Clearance Granted</p>
-          <p className="mt-2 font-mono text-[10px] text-white/40">Routing to command center…</p>
+          <p className="text-[17px] font-bold text-ink">Account created</p>
+          <p className="mt-2 text-[13.5px] text-ink-dim">Taking you to your dashboard…</p>
         </div>
       ) : phase === 'otp' ? (
         <form onSubmit={(e) => e.preventDefault()}>
-          <p className="mb-4 font-mono text-[11px] leading-relaxed text-white/45">
-            SIGNATURE HANDSHAKE · six-digit code dispatched to {email}.
+          <p className="mb-4 text-[13.5px] leading-relaxed text-ink-dim">
+            We sent a six-digit verification code to {email}.
           </p>
           <OtpInput onComplete={onOtp} disabled={busy} />
-          <div className="flex items-center justify-between font-mono text-[10px] text-white/40">
-            <span>WINDOW: <span style={{ color: expiresIn > 0 ? CYAN : '#FF0055' }}>{mmss(expiresIn)}</span></span>
+          <div className="flex items-center justify-between text-[12.5px] text-ink-dim">
+            <span>Expires in <span style={{ color: expiresIn > 0 ? CYAN : 'var(--color-crit)' }}>{mmss(expiresIn)}</span></span>
             <button type="button" onClick={onResend} disabled={resendIn > 0}
-              className="uppercase tracking-wider transition-colors enabled:hover:text-white/80 disabled:opacity-40">
+              className="uppercase tracking-wider transition-colors enabled:hover:text-ink disabled:opacity-40">
               {resendIn > 0 ? `Resend ${resendIn}s` : 'Resend'}
             </button>
           </div>
@@ -113,12 +113,12 @@ export default function SignUpTerminal() {
         <>
           <OAuthButtons />
           <form onSubmit={onRegister}>
-            <KineticField label="Operator ID" id="email" type="email" required autoComplete="email" placeholder="operator@domain.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <KineticPassword label="Passphrase" id="password" required placeholder="••••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <KineticField label="Email" id="email" type="email" required autoComplete="email" placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <KineticPassword label="Password" id="password" required placeholder="••••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
             <SecurityMeter value={password} />
-            <ScrambleButton type="submit" label={busy ? 'INITIALIZING' : 'INITIALIZE PROTOCOL'} disabled={busy} />
-            <p className="mt-5 text-center font-mono text-[11px] text-white/35">
-              EXISTING OPERATOR? <a href="/sign-in" style={{ color: CYAN }}>AUTHENTICATE</a>
+            <ScrambleButton type="submit" label={busy ? 'Creating account…' : 'Create account'} disabled={busy} />
+            <p className="mt-5 text-center text-[13.5px] text-ink-dim">
+              Already have an account? <a href="/sign-in" className="underline" style={{ color: CYAN }}>Sign in</a>
             </p>
           </form>
           <HostingNotice />

@@ -37,19 +37,19 @@ export function OAuthButtons() {
     <div className="mb-5">
       {/* Order: Google, then GitHub, then (below the divider) email + password. */}
       {p.google && (
-        <a href="/api/auth/google/login" className="onus-oauth-btn mb-2.5 flex w-full items-center justify-center gap-2.5 rounded-none border py-3 font-mono text-[12px] uppercase tracking-[0.14em]">
+        <a href="/api/auth/google/login" className="onus-oauth-btn mb-2.5 flex w-full items-center justify-center gap-2.5 rounded-[6px] py-3 text-[13.5px] font-semibold">
           <GoogleIcon /> Continue with Google
         </a>
       )}
       {p.github && (
-        <a href="/api/auth/github/login" className="onus-oauth-btn mb-2.5 flex w-full items-center justify-center gap-2.5 rounded-none border py-3 font-mono text-[12px] uppercase tracking-[0.14em]">
+        <a href="/api/auth/github/login" className="onus-oauth-btn mb-2.5 flex w-full items-center justify-center gap-2.5 rounded-[6px] py-3 text-[13.5px] font-semibold">
           <GithubIcon /> Continue with GitHub
         </a>
       )}
       <div className="my-4 flex items-center gap-3">
-        <span className="h-px flex-1 bg-white/10" />
-        <span className="font-mono text-[10px] tracking-[0.3em] text-white/30">OR</span>
-        <span className="h-px flex-1 bg-white/10" />
+        <span className="h-px flex-1 bg-border" />
+        <span className="text-[12px] font-medium text-ink-faint">or</span>
+        <span className="h-px flex-1 bg-border" />
       </div>
     </div>
   )
