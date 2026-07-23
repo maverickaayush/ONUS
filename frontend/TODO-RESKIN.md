@@ -87,6 +87,25 @@ should not be assumed working.
 
 ## Known, deliberately not fixed
 
+- **SSRF: subprocess-tool DNS-rebinding TOCTOU residual (finding H1).** The H1
+  fix (`backend/net_guard.py`) pins the validated IP per connection for every
+  client ONUS controls directly (`requests`-based modules + `ssl_tls`'s raw
+  socket), so those are rebinding-safe. The subprocess tools — nmap, nuclei,
+  ffuf, subfinder, amass, naabu, httpx, katana, testssl, sslscan, whatweb,
+  wafw00f, and ZAP — resolve DNS themselves at connect time and cannot be
+  IP-pinned from Python, so they are protected only by the dispatch-time gate
+  (`dispatch.py`'s `assert_public_host`, which resolves + rejects non-public
+  targets before a module runs). That leaves a resolve→connect TOCTOU window:
+  a host that passes the gate as public but rebinds to a private/metadata IP
+  before the tool's own lookup would not be re-checked. Low risk (the attacker
+  must control authoritative DNS for a target the operator submitted, and the
+  window is seconds), and it is unchanged from pre-fix behaviour for those
+  tools — the gate is strictly an improvement. Closing it fully means teaching
+  each tool to target-by-IP-with-a-Host-override (most CLIs don't support this
+  cleanly), or routing all scan egress through a validating forward proxy that
+  re-checks every connection — a much larger change, correctly out of scope for
+  the H1 hotfix. Documented in `net_guard.py`'s module docstring; logged here so
+  it doesn't live only in a code comment.
 - **Admin pages** (`app/admin/**`, `lib/admin-api.ts`) call six `/api/admin/*`
   endpoints that the backend does not implement; all return 404. Untracked local
   WIP, left alone pending a decision on whether the admin surface ships.
