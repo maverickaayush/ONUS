@@ -15,13 +15,40 @@ const nextConfig = {
     unoptimized: true,
   },
   async headers() {
-    // Safe baseline security headers for an auth-bearing app. (No strict CSP:
-    // the UI relies on inline styles; a nonce-based CSP is a separate, larger
-    // change — noted in the audit, not shipped half-done.)
+    // Content-Security-Policy. Ships REPORT-ONLY first (CSP_ENFORCE=false):
+    // report-only never blocks, so it can't break GA4/Vercel analytics or the
+    // app's inline styles — it just reports what a strict policy WOULD catch.
+    // Verify zero violations in the console across every page, then set
+    // CSP_ENFORCE=true (one flag) to switch the header to enforcing.
+    //
+    // 'unsafe-inline' on script-src is required by Next's App Router without a
+    // nonce (hydration data ships in inline <script> tags); nonce-based CSP is
+    // the larger follow-up. style-src 'unsafe-inline' covers the UI's inline
+    // styles. Third-party allowances are exactly GA4 (googletagmanager /
+    // google-analytics) + Vercel Analytics (va.vercel-scripts.com); everything
+    // else is 'self'. connect-src stays 'self' for the same-origin /api proxy.
+    const csp = [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://va.vercel-scripts.com",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https://www.google-analytics.com https://*.google-analytics.com https://*.googletagmanager.com",
+      "font-src 'self' data:",
+      "connect-src 'self' https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://va.vercel-scripts.com",
+      "frame-ancestors 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "object-src 'none'",
+    ].join('; ')
+    // ponytail: enforce is a single env flag flip, not a code change — set
+    // CSP_ENFORCE=true once report-only comes back clean.
+    const cspHeaderKey = process.env.CSP_ENFORCE === 'true'
+      ? 'Content-Security-Policy'
+      : 'Content-Security-Policy-Report-Only'
     return [
       {
         source: '/:path*',
         headers: [
+          { key: cspHeaderKey, value: csp },
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
