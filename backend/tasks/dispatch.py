@@ -1,13 +1,13 @@
 """
-Scanner dispatch layer — the single seam between the Celery orchestrator (Oracle)
-and where a module's work physically runs.
+Scanner dispatch layer — the single seam between the Celery orchestrator (the
+DigitalOcean droplet, x86_64) and where a module's work physically runs.
 
 Each module is split into two halves (ARCHITECTURE.md / migration plan):
 
   - Pure half `scan_<module>(scan_id, domain, auth) -> build_module_result envelope`
     lives in tasks/<module>.py. It does ALL tool/subprocess work and returns the
     envelope. It touches NO DB and NO Redis, so it can run unchanged on a Modal
-    container (which cannot reach Oracle's private Postgres/Redis).
+    container (which cannot reach the droplet's private Postgres/Redis).
 
   - Dispatcher: the `run_<module>` Celery task calls `dispatch_scan(...)` here,
     which owns the DB status writes and picks where the pure half runs:
@@ -18,7 +18,7 @@ Each module is split into two halves (ARCHITECTURE.md / migration plan):
 This keeps the finding (`normalize_finding`) and module-result
 (`build_module_result`) contracts identical regardless of where a module ran,
 and keeps Postgres/Redis private (Modal is stateless — the dispatcher reads auth
-from Redis on Oracle and passes it in as an argument).
+from Redis on the droplet and passes it in as an argument).
 """
 import logging
 
@@ -86,6 +86,15 @@ def dispatch_scan(module: str, scan_id: str, domain: str, quick: bool = False) -
     active WAF probes — the Quick Assessment profile."""
     auth = _get_auth(module, scan_id)
     try:
+        # SSRF gate (finding H1): re-resolve the target at dispatch time and
+        # refuse if it now maps to a private/loopback/link-local/metadata IP.
+        # This is the single choke point every module (local + Modal) routes
+        # through, so it covers the subprocess tools (nmap/nuclei/ffuf/...) that
+        # do their own DNS. requests-based modules additionally pin the IP per
+        # connection (net_guard.guarded_get). A SsrfBlocked here surfaces as a
+        # failed envelope via the except below.
+        from net_guard import assert_public_host
+        assert_public_host(domain)
         if settings.SCANNER_BACKEND == 'modal':
             return _run_modal(module, scan_id, domain, auth, quick)
         if module == 'tech_fingerprint':
