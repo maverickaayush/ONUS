@@ -54,7 +54,8 @@ dashboard. No external API calls - everything runs on your own network.
 | Sign-in | **none** - single operator | account / Google / GitHub OAuth |
 | Scan flow | domain → authorization box → scan | same, after signing in |
 | Extras | - | scan queue, per-user history, hosted email |
-| Runs on | your own network, air-gapped | managed cloud |
+| Runs on | your own network, air-gapped | managed cloud (narrative AI via a third-party model API) |
+| AI analysis | local Ollama (air-gapped) | deterministic scoring is local; plain-English write-ups use a third-party model API, so findings text leaves for that step |
 
 The self-hosted default path is intentionally the simple one: **no sign-up, no
 email verification, no OAuth**. The hosted-only features (authentication, scan
@@ -217,6 +218,15 @@ anywhere reachable by anyone else. This is now *enforced*, not just advised:
 set `ONUS_ENV=production` (or turn on hosted auth) and the backend **refuses to
 start** while either is still a default/placeholder. Generate a strong key with
 `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+**Production deploy — use `docker-compose.prod.yml` alone.** Bring the hosted
+stack up with `docker compose -f docker-compose.prod.yml up -d` (it's
+standalone-complete). Do **not** combine it with the base file
+(`-f docker-compose.yml -f docker-compose.prod.yml`) — compose appends port
+lists, so the base's `0.0.0.0:8000` binding stacks on prod's `127.0.0.1:8000`,
+the backend can't bind both, and it wedges with "address already in use". If
+that happens: `docker compose -f docker-compose.prod.yml up -d --force-recreate
+backend worker`.
 
 **Hosted-only features are off by default.** `REQUIRE_AUTH` (accounts / OAuth
 sign-in) and `HOSTED_QUEUE_ENABLED` (scan queue) both default to `false` and

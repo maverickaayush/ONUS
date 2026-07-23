@@ -1,6 +1,15 @@
 # DigitalOcean Droplet (x86_64) production stack.
 #   docker compose -f docker-compose.prod.yml up -d --build
 #
+# ⚠️  USE THIS FILE ALONE. It is standalone-complete (postgres, redis, backend,
+#     worker). Do NOT combine it with the base docker-compose.yml
+#     (`-f docker-compose.yml -f docker-compose.prod.yml`): compose APPENDS port
+#     lists, so the base's `8000:8000` (0.0.0.0) stacks on top of this file's
+#     `127.0.0.1:8000:8000`, the backend tries to bind both, the 0.0.0.0 bind
+#     covers the loopback one -> "address already in use", and the backend
+#     wedges in "created". Recovery: `docker compose -f docker-compose.prod.yml
+#     up -d --force-recreate backend worker`. (Cost a prod recovery on 2026-07-23.)
+#
 # Postgres + Redis are PRIVATE (no published ports). Only the backend's :8000
 # is exposed - put TLS (Caddy/nginx/Cloudflare Tunnel) in front of it.
 # Scanners + LLM run on Modal (SCANNER_BACKEND=modal); there is no ZAP sidecar.
