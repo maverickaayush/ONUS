@@ -1,7 +1,7 @@
 // Typed client for the VAPT backend. Every field name, endpoint, status code
 // and query-param below is the exact wire contract from FRONTEND_INTEGRATION_SPEC
 // Sections 3–4. All requests are same-origin (/api/*) and proxied server-side
-// by next.config.mjs — the browser never calls the backend cross-origin.
+// by next.config.mjs - the browser never calls the backend cross-origin.
 
 // ── Enums ───────────────────────────────────────────────────────────────────
 export type ScanStatus =
@@ -113,7 +113,7 @@ export interface ApiFinding {
   remediation?: string
   priority?: number
   module: string
-  // Optional confidence-verification fields — genuinely optional, may be absent.
+  // Optional confidence-verification fields - genuinely optional, may be absent.
   confidence?: 'confirmed' | 'probable' | 'unverified'
   verification_note?: string
 }
@@ -218,7 +218,7 @@ export async function submitScan(body: ScanRequestBody): Promise<ScanResponse> {
     body: JSON.stringify(body),
   })
   // POST /api/scan returns 202 Accepted on success (the scan was created and
-  // enqueued, or an existing duplicate is returned) — 202 here is NOT the
+  // enqueued, or an existing duplicate is returned) - 202 here is NOT the
   // "resource not ready yet" meaning it has on /findings and /report, so it must
   // NOT go through handle()'s 202-throws path. Any 2xx carries a usable
   // ScanResponse body; only a non-2xx is a real error.

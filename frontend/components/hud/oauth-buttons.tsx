@@ -3,7 +3,7 @@
 /**
  * OAuth entry buttons for the auth terminals. Renders "Continue with GitHub /
  * Google" (only for providers the backend reports as configured) + an OR
- * divider, in the ONUS HUD language — native, not third-party button styles.
+ * divider, in the ONUS HUD language - native, not third-party button styles.
  * Each is a full-page link to /api/auth/{provider}/login (server-side redirect
  * flow); the session cookie is set on the same-origin callback.
  */

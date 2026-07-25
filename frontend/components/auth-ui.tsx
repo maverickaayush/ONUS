@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * Shared primitives for the hosted auth experience — glass card, inputs,
+ * Shared primitives for the hosted auth experience - glass card, inputs,
  * segmented password meter, magnetic CTA, six-box OTP, and the scramble /
  * resolver text animations. Pure CSS transitions + Web Animations (no motion
  * library). Colors follow the auth surface palette: #00F0FF cyan, #FF0055
@@ -146,7 +146,7 @@ export function PasswordField({
   )
 }
 
-/** Five-segment cyan security meter — visual feedback only (server enforces). */
+/** Five-segment cyan security meter - visual feedback only (server enforces). */
 export function SegmentedMeter({ value }: { value: string }) {
   const score = passwordScore(value)
   return (
@@ -382,7 +382,7 @@ export function CopyButton({ value }: { value: string }) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     } catch {
-      /* clipboard unavailable — no-op */
+      /* clipboard unavailable - no-op */
     }
   }
   return (

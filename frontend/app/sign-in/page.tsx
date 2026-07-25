@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * ONUS AUTHENTICATION TERMINAL — reactive HUD sign-in (shared TerminalShell).
+ * ONUS AUTHENTICATION TERMINAL - reactive HUD sign-in (shared TerminalShell).
  * Wired to the real backend: login + inline OTP for an unverified email; on
  * success the emblem enters its "verified" state before routing to the dashboard.
  */

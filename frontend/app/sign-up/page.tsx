@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * ONUS INITIALIZATION TERMINAL — HUD sign-up (shared TerminalShell), matching
+ * ONUS INITIALIZATION TERMINAL - HUD sign-up (shared TerminalShell), matching
  * the sign-in terminal. Flow: register -> email OTP -> dashboard. Domain
  * ownership is NOT part of onboarding. On verify, the emblem enters its
  * "verified" state before routing.

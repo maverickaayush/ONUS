@@ -4,7 +4,7 @@ export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ')
 }
 
-// Severity is a free string on the wire — normalize defensively.
+// Severity is a free string on the wire - normalize defensively.
 export function normalizeSeverity(raw: string | undefined | null): Severity {
   const s = (raw || '').trim().toLowerCase()
   if (s === 'critical') return 'Critical'
@@ -66,7 +66,7 @@ export function splitRemediation(remediation: unknown): string[] {
   return ['Review and remediate this finding per security best practices.']
 }
 
-// started_at is always UTC-suffixed ISO8601 — parse directly, do not localize.
+// started_at is always UTC-suffixed ISO8601 - parse directly, do not localize.
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '-'
   const d = new Date(iso)

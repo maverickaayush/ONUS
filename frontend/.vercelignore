@@ -1,0 +1,6 @@
+# The local-only admin dashboard must never ship to the hosted (Vercel) build.
+# The backend already blocks /api/admin/* in a production posture
+# (config.admin_blocked_posture); this keeps the page itself off hosted too, so
+# tryonus.tech/admin 404s while `next dev`/self-hosted keep it locally.
+# Mirrors public-trim.mjs, which strips the same dir from the public repo.
+app/admin

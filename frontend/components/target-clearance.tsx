@@ -1,10 +1,10 @@
 'use client'
 
 /**
- * Target authorization overlay — shown when a FULL VAPT scan hits the backend's
+ * Target authorization overlay - shown when a FULL VAPT scan hits the backend's
  * TARGET_AUTHORIZATION_REQUIRED gate. Proves ownership of ONE target (meta tag
  * or HTTP file), then hands control back so the pending scan can auto-retry.
- * This is target authorization, NOT identity onboarding — deliberately concise.
+ * This is target authorization, NOT identity onboarding - deliberately concise.
  */
 import { useEffect, useRef, useState } from 'react'
 import {

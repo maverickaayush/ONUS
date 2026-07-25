@@ -4,13 +4,13 @@
  * GA is OPTIONAL and privacy-first. The gtag script loads only when
  * NEXT_PUBLIC_GA_ID is set AND this is a production build (wired in
  * app/layout.tsx). Page views are handled automatically by
- * @next/third-parties + GA4 Enhanced Measurement — this module only adds
+ * @next/third-parties + GA4 Enhanced Measurement - this module only adds
  * typed custom events.
  *
  * `trackEvent` is a safe no-op when analytics is disabled, so call sites never
  * need their own guard.
  *
- * PRIVACY — hard rule: pass ONLY anonymous, low-cardinality usage data. NEVER
+ * PRIVACY - hard rule: pass ONLY anonymous, low-cardinality usage data. NEVER
  * send scanned domains, scan results, vulnerabilities, report contents, the
  * authorization-checkbox state, API keys, job IDs, or any personal data as
  * event parameters. If in doubt, send the event with no params.
@@ -40,7 +40,7 @@ export type AnalyticsEvent =
   | 'practice_target_selected'
 
 /**
- * Non-sensitive event parameters only — keep values low-cardinality (enums,
+ * Non-sensitive event parameters only - keep values low-cardinality (enums,
  * counts, booleans). Never identifiers, domains, or free-form user input.
  */
 export type AnalyticsParams = Record<string, string | number | boolean>
