@@ -46,6 +46,12 @@ dashboard. No external API calls - everything runs on your own network.
 - **PDF report + web dashboard** - WeasyPrint-rendered report and a Next.js
   dashboard, both driven by the same scored/described findings.
 
+## Technical write-up
+
+[**Where the LLM Stops: Deterministic Scoring in an AI-Assisted VAPT Pipeline**](https://aayushyadav.hashnode.dev/where-the-llm-stops-deterministic-scoring-in-an-ai-assisted-vapt-pipeline)
+
+A technical deep dive into ONUS's architecture, passive confidence verification, deterministic CVSS scoring, and the boundary between security-critical logic and LLM-assisted explanations and remediation.
+
 ## Self-hosted vs hosted
 
 |  | Self-hosted (this repo) | Hosted ([tryonus.tech](https://tryonus.tech)) |
