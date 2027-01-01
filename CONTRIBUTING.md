@@ -11,20 +11,39 @@ cp backend/subfinder-config/provider-config.yaml.example backend/subfinder-confi
 docker compose up -d
 ```
 
-Or run pieces natively - see [`docs/QUICK_REF.md`](docs/QUICK_REF.md)'s "Run
-commands" section for the `uvicorn --reload`, `celery worker`, and `npm run
-dev` commands.
+Or run pieces natively (no paid services required). You need Python 3.11+ (matching CI), Node.js 22.22.2+ for the frontend, PostgreSQL 16 (`DATABASE_URL`, default `postgresql://vapt:vapt_secure_2025@localhost:5432/vapt`), and Redis 7 (`REDIS_URL`, default `redis://localhost:6379/0`). Ollama is optional — without it, prose falls back to built-in templates.
+
+```bash
+# 1. Environment (for native dev, set OLLAMA_URL=http://localhost:11434)
+cp .env.example .env
+
+# 2. Verify backing services (or start only DB + Redis via Compose:
+#    docker compose up -d postgres redis)
+redis-cli ping                     # expect: PONG
+pg_isready -h localhost -p 5432    # expect: accepting connections
+
+# 3. Backend deps + database migrations (run alembic from repo root)
+pip install -r backend/requirements-dev.txt
+alembic upgrade head
+
+# 4. Run API, worker, and frontend in separate terminals
+cd backend && uvicorn main:app --reload --port 8000
+cd backend && celery -A tasks.celery_app worker --loglevel=info -c 5
+cd frontend && npm ci && npm run dev   # http://localhost:3002 (Docker uses :3000)
+```
+
+> **`.env` path note:** `backend/config.py` reads `.env` from the current working directory. `alembic upgrade head` (run at repo root) reads root `.env`, while `uvicorn` / `celery` (run from `backend/`) read `backend/.env` or exported shell env vars.
+
+See [`docs/QUICK_REF.md`](docs/QUICK_REF.md) for the full run commands and native troubleshooting notes.
 
 ## Tests
 
 ```bash
-pip install -r backend/requirements-dev.txt
-pytest backend/tests
+pip install -r backend/requirements-dev.txt   # includes -r requirements.txt
+cd backend && python -m pytest tests
 ```
 
-Some tests need a local Redis instance reachable at `REDIS_URL` (default
-`redis://localhost:6379/0`) - `redis-cli ping` should return `PONG` before
-running the suite. CI runs a Redis service container automatically.
+`backend/requirements-dev.txt` installs `backend/requirements.txt` plus test dependencies (`pytest`, `pdfplumber`, `fakeredis`). Unit tests for auth/OAuth/rate-limiting use `fakeredis`, while CI also runs a live Redis 7 service container at `REDIS_URL=redis://localhost:6379/0`. Verify a local Redis instance with `redis-cli ping` (expect `PONG`) before testing the Celery worker or full pipeline.
 
 ## Good first issues
 
@@ -42,15 +61,13 @@ label track the current live set; the list below seeds it:
 - Add a `HEALTHCHECK` to `backend/Dockerfile` hitting `/api/health`.
 - Frontend: surface a friendly toast/message on an API `429` (rate-limited)
   instead of a generic failure.
-- Add Vitest/RTL coverage for one dashboard component (see "Known gaps").
 
 Comment on an issue to claim it before starting, so two people don't duplicate
 work.
 
-## Known gaps
+## Frontend tests
 
-- No frontend unit-test suite yet; the frontend currently has a type-check script -
-  contributions adding Vitest/RTL coverage for the dashboard are welcome.
+The frontend includes a Vitest + React Testing Library suite (`cd frontend && npm test`), alongside `npm run typecheck` and `npm run build` — all run in CI on Node.js 22.
 
 ## Before you touch a scanning module
 
@@ -71,7 +88,7 @@ Read [onboarding](docs/ONBOARDING.md) and [code review guidelines](docs/CODE_REV
 ## Opening a PR
 
 - Keep the finding schema and safety guardrails intact.
-- Run the test suite (`pytest backend/tests`) before opening a PR.
+- Run the test suite (`cd backend && python -m pytest tests`) before opening a PR.
 - Describe what changed and why in the PR description.
 
 For frontend tests, use Node.js 22.22.2 or newer in the Node 22 series, matching CI.
