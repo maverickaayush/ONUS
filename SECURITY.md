@@ -17,17 +17,13 @@ pipeline, and the Next.js frontend. Vulnerabilities in third-party tools this
 project wraps (nmap, ZAP, Nikto, Nuclei, etc.) should be reported upstream to
 those projects instead.
 
-## LLM prompt injection
+## LLM prompt injection and finding integrity
 
-The optional AI step only ever writes prose. Severity, CVSS score, priority, and
-OWASP category are all fixed by the deterministic scorer (`analysis/cvss_scorer.py`)
-*before* any finding reaches the LLM, so adversarial content in a scanned target
-cannot change what gets reported or how severe it is rated — the worst-case
-"a malicious target talks its way out of a real finding" is structurally closed
-off. The residual, lower risk is that untrusted content reflected into a finding's
-evidence field could influence the model's *description/remediation wording*. This
-is bounded (prose only, never numbers or classification) and acceptable given the
-architecture; it is called out here so the boundary is explicit rather than implied.
+Target content and tool output are untrusted. Numeric scoring is assigned by `analysis/cvss_scorer.py` before optional prose generation. Model output can still affect descriptions and remediation wording, and evidence should remain available for human review. Report any path that lets untrusted text alter identity, confidence, severity, or report integrity privately.
+
+## Disclosure and contributor safety
+
+Do not post exploit details, secrets, real target data, or private reports in public issues. Use synthetic fixtures or isolated authorized targets for reproduction. Maintainers should confirm that GitHub private vulnerability reporting is enabled before inviting public contributions.
 
 ## Authorized use only
 

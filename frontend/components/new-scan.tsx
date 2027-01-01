@@ -16,6 +16,7 @@ import {
   getAuthProviders,
   getScanModules,
   submitScan,
+  scanSubmissionErrorMessage,
   targetAuthorizationRequired,
   type AuthConfigWire,
   type ScanMode,
@@ -179,16 +180,8 @@ export function NewScan() {
             return
           }
         }
-        if (err.status === 403) {
-          setSubmitError(
-            'Authorization confirmation required - check the box to confirm you are authorized.',
-          )
-        } else {
-          setSubmitError(err.message || 'Submission failed. Please try again.')
-        }
-      } else {
-        setSubmitError('Cannot reach scan server. Is the backend running?')
       }
+      setSubmitError(scanSubmissionErrorMessage(err))
     }
   }
 
@@ -408,7 +401,7 @@ export function NewScan() {
 
           {/* Inline submit error - one at a time, above the button */}
           {submitError && (
-            <div className="mt-4 flex items-start gap-2 rounded-md border border-crit/40 bg-crit/[0.08] px-3.5 py-3 text-[12.5px] text-crit">
+            <div role="alert" className="mt-4 flex items-start gap-2 rounded-md border border-crit/40 bg-crit/[0.08] px-3.5 py-3 text-[12.5px] text-crit">
               <CircleAlert className="mt-[1px] h-4 w-4 shrink-0" strokeWidth={1.7} />
               <span>{submitError}</span>
             </div>
@@ -512,7 +505,7 @@ export function NewScan() {
               router.push(`/scan/${res.job_id}/status`)
             } catch (err) {
               setLoading(false)
-              setSubmitError(err instanceof ApiError ? err.message : 'Scan failed to start.')
+              setSubmitError(scanSubmissionErrorMessage(err))
             }
           }}
         />

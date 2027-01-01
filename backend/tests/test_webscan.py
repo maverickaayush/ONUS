@@ -535,6 +535,9 @@ class TestWebscanModuleStatus:
 
         with patch('tasks.webscan.update_module_status', side_effect=record_status), \
              patch('tasks.webscan._run_zap', return_value=([], None, False)), \
+             patch('tasks.webscan._run_katana', return_value=[]), \
+             patch('tasks.webscan.resolve_target_url', return_value='https://example.test'), \
+             patch('net_guard.assert_public_host'), \
              patch('tasks.webscan._run_nikto', return_value=[]):
             from tasks.webscan import run_webscan
             run_webscan.run(TEST_SCAN_ID, TEST_DOMAIN)
@@ -552,6 +555,9 @@ class TestWebscanModuleStatus:
 
         with patch('tasks.webscan.update_module_status', side_effect=record_status), \
              patch('tasks.webscan._run_zap', return_value=([], None, False)), \
+             patch('tasks.webscan._run_katana', return_value=[]), \
+             patch('tasks.webscan.resolve_target_url', return_value='https://example.test'), \
+             patch('net_guard.assert_public_host'), \
              patch('tasks.webscan._run_nikto', return_value=[
                  {'module': 'webscan', 'tool': 'nikto', 'type': 'nikto_finding',
                   'title': 'Test', 'evidence': 'test', 'severity': 'Low',
@@ -575,6 +581,8 @@ class TestWebscanModuleStatus:
         with patch('tasks.webscan.update_module_status'), \
              patch('tasks.webscan._run_zap', return_value=([], '2.15.0', True)), \
              patch('tasks.webscan._run_katana', return_value=[]), \
+             patch('tasks.webscan.resolve_target_url', return_value='https://example.test'), \
+             patch('net_guard.assert_public_host'), \
              patch('tasks.webscan._run_nikto', return_value=[]), \
              patch('tasks.webscan.get_tool_version', return_value='unknown'):
             from tasks.webscan import run_webscan
@@ -601,7 +609,11 @@ class TestNoZapLeak:
         pids_before = zap_pids_running()
 
         with patch('tasks.webscan.update_module_status', _stub_update_status), \
-             patch('tasks.webscan._run_nikto', return_value=[]):
+             patch('tasks.webscan._run_nikto', return_value=[]), \
+             patch('tasks.webscan._run_zap', return_value=([], None, False)), \
+             patch('tasks.webscan._run_katana', return_value=[]), \
+             patch('tasks.webscan.resolve_target_url', return_value='https://example.test'), \
+             patch('net_guard.assert_public_host'):
             from tasks.webscan import run_webscan
             run_webscan.run(TEST_SCAN_ID, TEST_DOMAIN)
 

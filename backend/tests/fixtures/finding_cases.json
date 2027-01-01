@@ -1,0 +1,297 @@
+{
+  "schema_version": 1,
+  "description": "Synthetic, offline aggregation cases. Each case states an expected number of findings; it is not a real-world accuracy estimate.",
+  "cases": [
+    {
+      "id": "exact_duplicate",
+      "description": "Identical observations from two modules merge with provenance.",
+      "findings": [
+        {
+          "type": "missing_hsts",
+          "target": "fixture.example",
+          "evidence": "HSTS absent at https://fixture.example/",
+          "severity": "Low",
+          "found_by": [
+            "headers"
+          ]
+        },
+        {
+          "type": "missing_hsts",
+          "target": "fixture.example",
+          "evidence": "HSTS absent at https://fixture.example/",
+          "severity": "Medium",
+          "found_by": [
+            "webscan"
+          ]
+        }
+      ],
+      "expected_total": 1,
+      "expected_sources": [
+        "headers",
+        "webscan"
+      ]
+    },
+    {
+      "id": "shared_prefix_distinct_resource",
+      "description": "Distinct resources sharing a long evidence prefix remain separate.",
+      "findings": [
+        {
+          "type": "exposed_path",
+          "target": "fixture.example",
+          "evidence": "GET https://fixture.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/one -> 200",
+          "severity": "Low",
+          "found_by": [
+            "enumeration"
+          ]
+        },
+        {
+          "type": "exposed_path",
+          "target": "fixture.example",
+          "evidence": "GET https://fixture.example/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/two -> 200",
+          "severity": "Low",
+          "found_by": [
+            "enumeration"
+          ]
+        }
+      ],
+      "expected_total": 2
+    },
+    {
+      "id": "same_evidence_distinct_target",
+      "description": "An observation on two targets is not one finding.",
+      "findings": [
+        {
+          "type": "missing_hsts",
+          "target": "one.fixture.example",
+          "evidence": "HSTS header absent",
+          "severity": "Low",
+          "found_by": [
+            "headers"
+          ]
+        },
+        {
+          "type": "missing_hsts",
+          "target": "two.fixture.example",
+          "evidence": "HSTS header absent",
+          "severity": "Low",
+          "found_by": [
+            "headers"
+          ]
+        }
+      ],
+      "expected_total": 2
+    },
+    {
+      "id": "catch_all_response_collapse",
+      "description": "Six paths with one response shape collapse within a target.",
+      "findings": [
+        {
+          "type": "exposed_path_403",
+          "target": "fixture.example",
+          "evidence": "GET /a -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "fixture.example",
+          "evidence": "GET /b -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "fixture.example",
+          "evidence": "GET /c -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "fixture.example",
+          "evidence": "GET /d -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "fixture.example",
+          "evidence": "GET /e -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "fixture.example",
+          "evidence": "GET /f -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        }
+      ],
+      "expected_total": 1
+    },
+    {
+      "id": "catch_all_is_target_scoped",
+      "description": "Two catch-all response groups from different targets remain distinct.",
+      "findings": [
+        {
+          "type": "exposed_path_403",
+          "target": "one.fixture.example",
+          "evidence": "GET /a -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "one.fixture.example",
+          "evidence": "GET /b -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "one.fixture.example",
+          "evidence": "GET /c -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "one.fixture.example",
+          "evidence": "GET /d -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "one.fixture.example",
+          "evidence": "GET /e -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "one.fixture.example",
+          "evidence": "GET /f -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "two.fixture.example",
+          "evidence": "GET /a -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "two.fixture.example",
+          "evidence": "GET /b -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "two.fixture.example",
+          "evidence": "GET /c -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "two.fixture.example",
+          "evidence": "GET /d -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "two.fixture.example",
+          "evidence": "GET /e -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        },
+        {
+          "type": "exposed_path_403",
+          "target": "two.fixture.example",
+          "evidence": "GET /f -> 403",
+          "severity": "Informational",
+          "found_by": [
+            "enumeration"
+          ],
+          "http_status": 403,
+          "http_size": 33810
+        }
+      ],
+      "expected_total": 2
+    }
+  ]
+}

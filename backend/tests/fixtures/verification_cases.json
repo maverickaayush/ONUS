@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "description": "Synthetic re-observation cases; no real targets or secrets.",
+  "cases": [
+    {
+      "id": "redirect_reproduced",
+      "verifier": "open_redirect",
+      "verification_target": {"url": "https://fixture.example/next", "param": "url", "payload": "https://destination.example/"},
+      "response": {"status": 302, "location": "https://destination.example/"},
+      "expected_confidence": "confirmed"
+    },
+    {
+      "id": "redirect_not_reproduced",
+      "verifier": "open_redirect",
+      "verification_target": {"url": "https://fixture.example/next", "param": "url", "payload": "https://destination.example/"},
+      "response": {"status": 200, "location": ""},
+      "expected_confidence": "unverified"
+    },
+    {
+      "id": "sensitive_file_signature",
+      "verifier": "sensitive_file",
+      "verification_target": {"url": "https://fixture.example/.git/config", "filename": ".git/config"},
+      "response": {"status": 200, "text": "[core]\nrepositoryformatversion = 0"},
+      "expected_confidence": "confirmed"
+    },
+    {
+      "id": "custom_200_page_rejected",
+      "verifier": "sensitive_file",
+      "verification_target": {"url": "https://fixture.example/.git/config", "filename": ".git/config"},
+      "response": {"status": 200, "text": "<html><h1>Not found</h1></html>"},
+      "expected_confidence": "unverified"
+    }
+  ]
+}

@@ -75,3 +75,8 @@ docs/HOSTED_SETUP.md
 
 # Auto-generated self-hosted SECRET_KEY (config.ensure_secret_key). Never commit.
 .secret_key
+
+# Local reports and scanner output
+/reports/
+/scan-results/
+*.pdf

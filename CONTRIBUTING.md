@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for considering a contribution to the VAPT Tool.
+Thanks for considering a contribution to the ONUS.
 
 ## Dev setup
 
@@ -49,7 +49,7 @@ work.
 
 ## Known gaps
 
-- No frontend unit-test suite yet (backend has 550+ tests, frontend has none) -
+- No frontend unit-test suite yet; the frontend currently has a type-check script -
   contributions adding Vitest/RTL coverage for the dashboard are welcome.
 
 ## Before you touch a scanning module
@@ -64,8 +64,14 @@ contract for this project, not background reading. In particular:
   non-destructive-only payloads - are non-negotiable. Ask before relaxing
   anything, even for convenience during testing.
 
+## Contributor workflow
+
+Read [onboarding](docs/ONBOARDING.md) and [code review guidelines](docs/CODE_REVIEW.md). Choose a scoped issue, work on a branch, and open a focused PR using the template. Never include real target data or secrets. For frontend edits run `cd frontend && npm ci && npm run typecheck && npm test`; for Compose edits run `docker compose config`. Backend tests need installed app and dev requirements and local Redis; CI supplies Redis.
+
 ## Opening a PR
 
 - Keep the finding schema and safety guardrails intact.
 - Run the test suite (`pytest backend/tests`) before opening a PR.
 - Describe what changed and why in the PR description.
+
+For frontend tests, use Node.js 22.22.2 or newer in the Node 22 series, matching CI.
