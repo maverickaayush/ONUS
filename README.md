@@ -13,7 +13,7 @@ A locally hosted VAPT tool: point it at an authorized target
 domain and it runs 8 scanning modules in parallel, deterministically scores
 every finding (CVSS v3.1), optionally adds AI-generated plain-English
 descriptions via a local LLM, and produces a PDF report plus a live web
-dashboard. The default local analysis path uses Ollama; optional GitHub Models and Modal paths make external calls when configured. Scanner tooling may also use external data sources.
+dashboard. The default local analysis path uses Ollama; optional GitHub Models and Modal paths make external calls when configured. Scanner tooling may also use external data sources. Building the images needs network access; see [deployment modes](docs/deployment-modes.md) for what works offline.
 
 > **Two ways to run ONUS:**
 > - **Self-hosted (this repo):** `docker compose up` → enter a domain → tick the
@@ -316,6 +316,8 @@ These are development goals; graph based agent review is not a shipped feature.
   module's timing/flag design.
 - [`docs/ai.md`](docs/ai.md) - Ollama timeout/context tuning, why scoring
   moved off the LLM entirely.
+- [`docs/deployment-modes.md`](docs/deployment-modes.md) - build, runtime and
+  optional network needs, including offline limits.
 - [`docs/docker.md`](docs/docker.md) - Docker deviation notes and build
   gotchas.
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) - how to manually
