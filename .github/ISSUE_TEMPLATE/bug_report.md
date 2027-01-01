@@ -20,6 +20,8 @@ What you expected to happen instead.
 - Relevant module (if scan-related): recon / webscan / ssl_tls / headers / owasp / tech_fingerprint / nuclei / enumeration
 
 **Logs / evidence**
+Remove tokens, domains you do not control, personal data, and report contents before posting. Security vulnerabilities belong in private reporting.
+
 Relevant output from `docker compose logs backend worker`, or a scan's
 `module_execution` error, if applicable.
 

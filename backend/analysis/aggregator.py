@@ -76,9 +76,9 @@ def _owasp_category(finding_type: str) -> str:
     return ''
 
 
-def _http_fingerprint(f: dict) -> Optional[Tuple[str, int, int]]:
+def _http_fingerprint(f: dict) -> Optional[Tuple[str, str, int, int]]:
     """
-    (finding_type, status_code, size_bucket) for findings carrying
+    (finding_type, target, status_code, size_bucket) for findings carrying
     http_status/http_size (set directly on the finding dict by
     tasks/enumeration.py - see normalize_finding call sites there).
     Findings without HTTP response data return None and are left ungrouped;
@@ -89,18 +89,18 @@ def _http_fingerprint(f: dict) -> Optional[Tuple[str, int, int]]:
     if status is None or size is None:
         return None
     bucket = round(size / 100) * 100
-    return (f.get('type', ''), status, bucket)
+    return (f.get('type', ''), f.get('target', ''), status, bucket)
 
 
 def _collapse_response_fingerprints(findings: List[dict]) -> List[dict]:
     """
-    Collapse >5 findings sharing the same (type, status, ~size) signature
+    Collapse >5 findings sharing the same (type, target, status, ~size) signature
     into a single finding. Defense-in-depth against a WAF/catch-all deny
     page being logged as one "finding" per wordlist entry - independent of
     enumeration.py's own baseline filtering, since any module could in
     principle produce a flood.
     """
-    groups: Dict[Tuple[str, int, int], List[dict]] = {}
+    groups: Dict[Tuple[str, str, int, int], List[dict]] = {}
     ungrouped: List[dict] = []
 
     for f in findings:
@@ -111,7 +111,7 @@ def _collapse_response_fingerprints(findings: List[dict]) -> List[dict]:
         groups.setdefault(fp, []).append(f)
 
     result = list(ungrouped)
-    for (_, status, _bucket), members in groups.items():
+    for (_, _target, status, _bucket), members in groups.items():
         if len(members) <= _FINGERPRINT_COLLAPSE_THRESHOLD:
             result.extend(members)
             continue
@@ -127,7 +127,7 @@ def _collapse_response_fingerprints(findings: List[dict]) -> List[dict]:
         # details/found_by are overridden below.
         collapsed = dict(members[0])
         collapsed['title'] = (
-            f'{len(members)} paths returned identical HTTP {status} '
+            f'{len(members)} paths returned similar HTTP {status} '
             f'response (~{size_avg} bytes)'
         )
         collapsed['evidence'] = (
@@ -197,14 +197,14 @@ def aggregate(module_results: List[dict]) -> dict:
     logger.info("aggregator: %d raw findings from %d modules",
                 len(flat), len(module_results))
 
-    # 2. Deduplicate on (type, evidence[:100])
+    # 2. Deduplicate exact observations within the same target.
     #    When the same vuln is found by multiple modules, merge their
     #    names into found_by and keep the higher-severity instance.
     seen: dict = {}    # key -> index in `merged`
     merged: List[dict] = []
 
     for f in flat:
-        key = (f.get('type', ''), f.get('evidence', '')[:100])
+        key = (f.get('type', ''), f.get('target', ''), f.get('evidence', ''))
         if key in seen:
             existing = merged[seen[key]]
             # Merge found_by lists

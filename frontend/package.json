@@ -7,13 +7,14 @@
     "dev": "next dev -p 3002",
     "build": "next build",
     "start": "next start -p 3002",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@next/third-parties": "^16.2.10",
     "lucide-react": "^1.16.0",
     "motion": "^12.42.2",
-    "next": "16.2.6",
+    "next": "^16.5.3",
     "react": "^19",
     "react-dom": "^19",
     "react-is": "^19",
@@ -21,12 +22,15 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.2.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "jsdom": "^31.3.0",
     "postcss": "^8.5",
     "shadcn": "^4.13.0",
     "tailwindcss": "^4.2.0",
-    "typescript": "5.7.3"
+    "typescript": "5.7.3",
+    "vitest": "^5.1.2"
   }
 }

@@ -25,13 +25,14 @@ def _enum_finding(i, status=403, size=33810):
 
 class TestFingerprintCollapse:
 
-    def test_over_5_identical_findings_collapse_to_one(self):
+    def test_over_5_similar_findings_collapse_to_one(self):
         findings = [_enum_finding(i) for i in range(100)]
         result = _collapse_response_fingerprints(findings)
         assert len(result) == 1
         assert result[0]['details']['matched_paths']
         assert len(result[0]['details']['matched_paths']) == 100
         assert '100 paths' in result[0]['title']
+        assert 'similar HTTP' in result[0]['title']
 
     def test_5_or_fewer_stay_individual(self):
         findings = [_enum_finding(i) for i in range(5)]
@@ -48,6 +49,13 @@ class TestFingerprintCollapse:
                    [_enum_finding(i, status=200) for i in range(10, 20)]
         result = _collapse_response_fingerprints(findings)
         assert len(result) == 2  # two separate collapsed groups
+
+    def test_same_response_shape_on_different_targets_stays_separate(self):
+        first = [_enum_finding(i) for i in range(6)]
+        second = [dict(_enum_finding(i + 6), target='other.example') for i in range(6)]
+        result = _collapse_response_fingerprints(first + second)
+        assert len(result) == 2
+        assert {f['target'] for f in result} == {'example.com', 'other.example'}
 
     def test_findings_without_http_data_are_left_ungrouped(self):
         findings = [
@@ -75,7 +83,7 @@ class TestFingerprintCollapse:
 class TestAggregateEndToEnd:
 
     def test_demo_target_example_style_flood_collapses(self):
-        """Regression test for the reported bug: 4636 identical-signature
+        """Regression test for the reported bug: 4636 similar-signature
         403 findings from one module should not survive aggregation intact."""
         flood = [_enum_finding(i) for i in range(4636)]
         other = [{
@@ -94,6 +102,21 @@ class TestAggregateEndToEnd:
         ids = [f['finding_id'] for f in result['findings']]
         assert len(ids) == len(set(ids))
         assert ids == [f'f{i}' for i in range(len(ids))]
+
+    def test_distinct_evidence_after_shared_prefix_is_not_merged(self):
+        common = 'GET https://fixture.example/' + 'a' * 100
+        first = {'type': 'exposed_path', 'target': 'fixture.example',
+                 'evidence': common + '/one', 'severity': 'Low',
+                 'found_by': ['enumeration']}
+        second = dict(first, evidence=common + '/two')
+        assert aggregate([[first, second]])['total'] == 2
+
+    def test_same_evidence_on_different_targets_is_not_merged(self):
+        first = {'type': 'missing_hsts', 'target': 'one.example',
+                 'evidence': 'HSTS header missing', 'severity': 'Low',
+                 'found_by': ['headers']}
+        second = dict(first, target='two.example')
+        assert aggregate([[first, second]])['total'] == 2
 
     def test_exact_duplicate_across_modules_still_merges_found_by(self):
         f1 = {'module': 'zap', 'tool': 'zap', 'type': 'zap_1', 'title': 'X',

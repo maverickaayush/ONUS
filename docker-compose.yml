@@ -142,7 +142,7 @@ services:
         aliases:
           - juiceshop.local
     ports:
-      - "3001:80"
+      - "127.0.0.1:3001:80"
 
   dvwa:
     image: vulnerables/web-dvwa
@@ -153,7 +153,7 @@ services:
         aliases:
           - dvwa.local
     ports:
-      - "8081:80"
+      - "127.0.0.1:8081:80"
 
   bwapp:
     image: raesene/bwapp
@@ -167,7 +167,7 @@ services:
         aliases:
           - bwapp.local
     ports:
-      - "8083:80"
+      - "127.0.0.1:8083:80"
 
   mutillidae:
     image: citizenstig/nowasp
@@ -182,7 +182,7 @@ services:
         aliases:
           - mutillidae.local
     ports:
-      - "8084:80"
+      - "127.0.0.1:8084:80"
 
   nodegoat-mongo:
     image: mongo:4.4
@@ -221,7 +221,7 @@ services:
         aliases:
           - nodegoat.local
     ports:
-      - "8085:80"
+      - "127.0.0.1:8085:80"
 
   # DVWP (Damn Vulnerable WordPress, github.com/vavkamil/dvwp - vendored into
   # ./dvwp-src same as nodegoat-src above) behind an OWASP ModSecurity/CRS
@@ -312,7 +312,7 @@ services:
         aliases:
           - dvwp.local
     ports:
-      - "8444:443"
+      - "127.0.0.1:8444:443"
 
   metasploitable2:
     image: tleemcjr/metasploitable2
@@ -357,7 +357,7 @@ services:
         aliases:
           - webgoat.local
     ports:
-      - "8082:80"
+      - "127.0.0.1:8082:80"
 
   frontend:
     build:

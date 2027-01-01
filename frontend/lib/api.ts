@@ -183,6 +183,16 @@ export class ApiError extends Error {
   }
 }
 
+export function scanSubmissionErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 429) return 'Scan limit reached. Please wait before trying again.'
+    if (error.status === 403)
+      return 'Authorization confirmation required - check the box to confirm you are authorized.'
+    return error.message || 'Submission failed. Please try again.'
+  }
+  return 'Cannot reach scan server. Is the backend running?'
+}
+
 async function handle<T>(res: Response): Promise<T> {
   if (res.ok) {
     // 202 bodies (findings/report "still processing") are treated as errors by

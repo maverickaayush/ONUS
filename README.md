@@ -9,11 +9,11 @@
 
 Built by [maverickaayush](https://github.com/maverickaayush).
 
-A locally-hosted, air-gapped VAPT tool: point it at an authorized target
+A locally hosted VAPT tool: point it at an authorized target
 domain and it runs 8 scanning modules in parallel, deterministically scores
 every finding (CVSS v3.1), optionally adds AI-generated plain-English
 descriptions via a local LLM, and produces a PDF report plus a live web
-dashboard. No external API calls - everything runs on your own network.
+dashboard. The default local analysis path uses Ollama; optional GitHub Models and Modal paths make external calls when configured. Scanner tooling may also use external data sources.
 
 > **Two ways to run ONUS:**
 > - **Self-hosted (this repo):** `docker compose up` → enter a domain → tick the
@@ -39,8 +39,7 @@ dashboard. No external API calls - everything runs on your own network.
   (non-destructive re-observation only) and tagged confirmed / probable /
   unverified rather than silently dropped.
 - **Optional local AI analysis** - Ollama + Qwen 2.5 7B turns scored
-  findings into plain-English descriptions and remediation steps. Fully
-  air-gapped; the tool works without it (see Quick start below).
+  findings into plain-English descriptions and remediation steps. The local prose path can run without a cloud model; the tool works without it (see Quick start below).
 - **Context-aware, actionable remediation** - every finding ends with a
   concrete next step. Stable issues use deterministic templates; genuinely
   context-dependent ones use the AI; and managed-platform detection
@@ -64,7 +63,7 @@ A technical deep dive into ONUS's architecture, passive confidence verification,
 | Sign-in | **none** - single operator | account / Google / GitHub OAuth |
 | Scan flow | domain → authorization box → scan | same, after signing in |
 | Extras | - | scan queue, per-user history, hosted email |
-| Runs on | your own network, air-gapped | managed cloud |
+| Runs on | your own network; optional services may connect out | managed cloud |
 
 The self-hosted default path is intentionally the simple one: **no sign-up, no
 email verification, no OAuth**. The hosted-only features (authentication, scan
@@ -139,7 +138,7 @@ always deterministic (`analysis/cvss_scorer.py`) - without Ollama running,
 findings just get a rule-based description template instead of AI-generated
 prose. See "Optional: enable AI-generated descriptions" below to turn that on.
 
-**Zero API keys are required to run this tool.** Every scanning tool it
+**No API keys are required for the default local path.** Every scanning tool it
 wraps (nmap, ZAP, Nikto, testssl.sh, Nuclei, Amass, Naabu, httpx, WhatWeb,
 WAFW00F, FFUF) and Ollama itself work with no key at all. The subfinder
 config copy step above is the one optional exception - leaving it as the
@@ -201,7 +200,11 @@ git clone https://github.com/OWASP/NodeGoat nodegoat-src
 git clone https://github.com/vavkamil/dvwp dvwp-src
 ```
 
-Published ports once running: Juice Shop `:3001`, DVWA `:8081`, bWAPP
+Practice target ports bind to `127.0.0.1` on the host. Other containers on
+the Compose network can still reach these intentionally vulnerable services.
+Do not expose the Docker network or forward these ports to a public interface.
+
+Published localhost ports once running: Juice Shop `:3001`, DVWA `:8081`, bWAPP
 `:8083`, Mutillidae `:8084`, NodeGoat `:8085`, DVWP (via WAF, TLS) `:8444`,
 WebGoat `:8082`. Metasploitable2 publishes no host port (reachable only from
 `backend`/`worker` over Docker's internal network) since it exposes real
@@ -258,6 +261,10 @@ scanned domains, scan results, findings, report contents, the authorization
 state, or any personal data. Leave `NEXT_PUBLIC_GA_ID` unset and ONUS behaves
 exactly as before; analytics is entirely opt-in.
 
+## Local development ports
+
+Compose exposes the frontend at `http://localhost:3000`. The native `npm run dev` script uses `http://localhost:3002`; configure backend CORS for that origin when running services separately.
+
 ## API docs
 
 FastAPI generates interactive Swagger docs for free - once the backend is
@@ -280,17 +287,23 @@ docker compose logs -f backend worker
 ```bash
 pip install -r backend/requirements-dev.txt
 pytest backend/tests
+cd frontend && npm ci && npm run typecheck && npm test && npm run build
 ```
 
-655 automated backend tests as of this writing. Beyond the unit/integration
-suite, the tool has been exercised end-to-end during development: 79 real
-scans executed and 124 PDF reports generated against nine deliberately-
-vulnerable practice applications (DVWA, Juice Shop, Mutillidae, NodeGoat,
-bWAPP, WebGoat, Metasploitable2, DVWP/WordPress behind a WAF) plus one
-authorized public target (`testphp.vulnweb.com`) - not hypothetical numbers.
-Only ever scan targets you are explicitly authorized to test - see
-[`docs/test_findings.md`](docs/test_findings.md) for the practice targets
-used during development.
+The backend has an automated test suite; run it locally for the current result.
+Historical development validation is described in [`docs/test_findings.md`](docs/test_findings.md).
+Only scan targets you own or are explicitly authorized to test. Use synthetic
+fixtures and controlled local targets for contribution tests.
+
+## SWoC 2027 focus
+
+The programme will focus on reducing false positives with controlled fixtures,
+evaluating independent graph based review with human oversight, and improving
+reliability, architecture, and user experience. See the
+[false positive baseline](docs/FALSE_POSITIVE_BASELINE.md),
+[graph review proposal](docs/GRAPH_REVIEW_PROPOSAL.md),
+[roadmap](ROADMAP.md), and [proposed issues](docs/SWOC_ISSUES.md).
+These are development goals; graph based agent review is not a shipped feature.
 
 ## Documentation
 
@@ -315,9 +328,10 @@ used during development.
 
 MIT - see [LICENSE](LICENSE).
 
+SWoC contributors: start with [CONTRIBUTING.md](CONTRIBUTING.md), the [onboarding checklist](docs/ONBOARDING.md), and the [proposed issue backlog](docs/SWOC_ISSUES.md). The [SWoC roadmap](ROADMAP.md) is a discussion draft. See the [repository audit](docs/REPOSITORY_AUDIT.md), [dependency triage](docs/DEPENDENCY_TRIAGE.md), and [proposed issue priorities](docs/SWOC_PRIORITIES.md) for remaining decisions.
+
 ## Authorized use only
 
-Scanning targets without explicit written authorization is illegal under the
-IT Act 2000 (India) and equivalent international statutes. This tool
-requires authorization confirmation on every scan and logs the operator +
-timestamp for accountability.
+Use ONUS only on targets you own or have explicit authorization to test. ONUS
+requires authorization confirmation on scan requests. Local mode has no
+user authentication; review deployment controls before exposing it.

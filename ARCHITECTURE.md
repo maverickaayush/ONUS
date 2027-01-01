@@ -12,13 +12,12 @@ one place all of that ties together.
 ## What This Tool Does
 
 An automated Vulnerability Assessment and Penetration Testing (VAPT)
-platform: locally hosted and air-gapped. It accepts a target domain, runs 8
+platform with a default local deployment path. Optional hosted providers make network calls. It accepts a target domain, runs 8
 scanning modules in parallel via Celery, sends aggregated findings to a
 local LLM (Ollama + Qwen 2.5 7B) for descriptive analysis, and produces a
 PDF report plus a live web dashboard.
 
-**Design principles:** air-gapped/local (no external API calls, no data
-leaves the network) - parallel execution (Celery, not sequential) -
+**Design principles:** local-first deployment (review optional provider and scanner network access) - parallel execution (Celery, not sequential) -
 AI-enhanced analysis over raw tool dumps - zero operational cost (all
 open-source) - authorized-only (explicit confirmation required before any
 scan).
@@ -247,7 +246,7 @@ Triggered once all 8 tasks complete:
 1. Flatten every module's findings, roll up tool_versions and execution
    status - even for modules that found nothing (a clean result and a
    silently-failed module must not render identically absent).
-2. Dedupe on `(type, evidence[:100])`, merging `found_by` lists.
+2. Dedupe exact observations on `(type, target, complete evidence)`, merging `found_by` lists. Response-shape collapse is scoped to the same target.
 3. **Response-fingerprint collapse:** group findings by `(type, http_status,
    size_bucket)`; groups of >5 collapse into a single finding (a WAF/
    catch-all deny page hit by every wordlist entry doesn't become

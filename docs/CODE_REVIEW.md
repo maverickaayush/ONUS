@@ -1,0 +1,5 @@
+# Code review guidelines
+
+Reviewers check behavior, evidence, and safety before style. Ask for a focused description, linked issue, and local check results. For scanner changes, inspect target authorization, redirects, private address protections, timeouts, and whether tests use controlled fixtures. Check that findings preserve the required envelope, source provenance, and enough evidence for a human to reproduce the observation. For scoring or deduplication, request a positive and negative regression case. For frontend changes, check error states, accessibility, and type checking. For configuration changes, compare Compose and native defaults and verify no secrets or real scan data were committed.
+
+Prefer small, actionable comments with the affected path and expected behavior. Mark unresolved safety, data loss, or false confidence concerns as blocking. Maintainers decide release and deployment policy; reviewers should not approve their own changes alone when another reviewer is available.
