@@ -14,25 +14,31 @@ docker compose up -d
 Or run pieces natively (no paid services required). You need Python 3.11+ (matching CI), Node.js 22.22.2+ for the frontend, PostgreSQL 16 (`DATABASE_URL`, default `postgresql://vapt:vapt_secure_2025@localhost:5432/vapt`), and Redis 7 (`REDIS_URL`, default `redis://localhost:6379/0`). Ollama is optional — without it, prose falls back to built-in templates.
 
 ```bash
-# 1. Environment (for native dev, set OLLAMA_URL=http://localhost:11434)
+# 1. Environment (for native dev, set OLLAMA_URL=http://localhost:11434;
+#    if you change POSTGRES_PASSWORD, also set DATABASE_URL to match)
 cp .env.example .env
 
-# 2. Verify backing services (or start only DB + Redis via Compose:
-#    docker compose up -d postgres redis)
-redis-cli ping                     # expect: PONG
+# 2. Start backing services with loopback ports published (default
+#    docker-compose.yml keeps postgres and redis unpublished)
+docker compose -f docker-compose.yml -f docker-compose.native.yml up -d postgres redis
 pg_isready -h localhost -p 5432    # expect: accepting connections
+docker compose -f docker-compose.yml -f docker-compose.native.yml exec redis redis-cli ping
+# expect: PONG (or run `redis-cli ping` if installed locally)
 
-# 3. Backend deps + database migrations (run alembic from repo root)
+# 3. Backend deps + database migrations (export root .env so every command
+#    reads the same values)
 pip install -r backend/requirements-dev.txt
+set -a && source .env && set +a
 alembic upgrade head
 
 # 4. Run API, worker, and frontend in separate terminals
-cd backend && uvicorn main:app --reload --port 8000
-cd backend && celery -A tasks.celery_app worker --loglevel=info -c 5
+#    (export root .env in each backend terminal before changing into backend/)
+set -a && source .env && set +a && cd backend && uvicorn main:app --reload --port 8000
+set -a && source .env && set +a && cd backend && celery -A tasks.celery_app worker --loglevel=info -c 5
 cd frontend && npm ci && npm run dev   # http://localhost:3002 (Docker uses :3000)
 ```
 
-> **`.env` path note:** `backend/config.py` reads `.env` from the current working directory. `alembic upgrade head` (run at repo root) reads root `.env`, while `uvicorn` / `celery` (run from `backend/`) read `backend/.env` or exported shell env vars.
+> **`.env` path note:** `backend/config.py` reads `.env` from the current working directory. Exporting root `.env` (`set -a && source .env && set +a`) before `alembic`, `uvicorn`, and `celery` keeps migrations, the API, and the worker on the same configuration instead of reading `backend/.env` when run from `backend/`.
 
 See [`docs/QUICK_REF.md`](docs/QUICK_REF.md) for the full run commands and native troubleshooting notes.
 

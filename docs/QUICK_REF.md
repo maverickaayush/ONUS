@@ -42,17 +42,26 @@ No paid services are required. Start or install locally:
 - **Python 3.11+** (matching CI) and **Node.js 22.22.2+** (matching CI)
 - **Ollama** (optional — without it, `ollama_client.py` falls back to rule-based templates)
 
-If you use `.env.example`, change `OLLAMA_URL` from `http://host.docker.internal:11434` to `http://localhost:11434` for native runs. Note that `backend/config.py` reads `.env` from the current working directory: `alembic` (repo root) reads root `.env`, while `uvicorn`/`celery` (`backend/`) read `backend/.env` or exported shell variables. Leave `ZAP_URL` unset natively to use a local ZAP daemon per scan (Docker sets `ZAP_URL=http://zap:8090`).
+If you use `.env.example`, change `OLLAMA_URL` from `http://host.docker.internal:11434` to `http://localhost:11434` for native runs (and if you change `POSTGRES_PASSWORD`, also set `DATABASE_URL` to match). The default `docker-compose.yml` does not publish PostgreSQL or Redis ports to the host; use `docker-compose.native.yml` to bind them on `127.0.0.1`:
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.yml -f docker-compose.native.yml up -d postgres redis
+```
+
+`backend/config.py` reads `.env` from the current working directory, so export root `.env` (`set -a && source .env && set +a`) before running `alembic`, `uvicorn`, or `celery` so all three read the same values. Leave `ZAP_URL` unset natively to use a local ZAP daemon per scan (Docker sets `ZAP_URL=http://zap:8090`).
 
 ### Native dev — backend
 ```bash
 pip install -r backend/requirements-dev.txt   # includes -r requirements.txt
+set -a && source .env && set +a               # run from repo root
 cd backend
 uvicorn main:app --reload --port 8000         # http://localhost:8000/api/health
 ```
 
 ### Native dev — Celery worker
 ```bash
+set -a && source .env && set +a               # run from repo root
 cd backend
 celery -A tasks.celery_app worker --loglevel=info -c 5
 ```
@@ -77,6 +86,7 @@ curl http://localhost:11434/api/tags
 ### Database migrations
 ```bash
 cd /path/to/ONUS                   # repo root — alembic.ini lives here
+set -a && source .env && set +a
 alembic upgrade head
 alembic revision --autogenerate -m "description"
 ```
@@ -85,9 +95,9 @@ alembic revision --autogenerate -m "description"
 
 | Symptom | Cause & fix |
 |---|---|
-| `redis-cli ping` fails or Celery hangs on startup | Redis is not running or `REDIS_URL` does not match. Start local Redis (or `docker compose up -d redis`) and confirm `REDIS_URL=redis://localhost:6379/0`. |
-| `alembic upgrade head` cannot connect or tables are missing | PostgreSQL is not running, `DATABASE_URL` does not match, or Alembic was run outside the repo root. Run `alembic upgrade head` from the repo root where `alembic.ini` and `migrations/` live. |
-| Backend ignores values in root `.env` | `backend/config.py` loads `env_file=".env"` relative to CWD. Export env vars in your shell, or copy/symlink `.env` into `backend/` when running `uvicorn`/`celery` from `backend/`. |
+| `redis-cli ping` fails or Celery hangs on startup | Redis is not running, its port is unpublished, or `REDIS_URL` does not match. Start local Redis (or `docker compose -f docker-compose.yml -f docker-compose.native.yml up -d redis`) and confirm `REDIS_URL=redis://localhost:6379/0`. |
+| `alembic upgrade head` cannot connect or tables are missing | PostgreSQL is not running, its port is unpublished, `DATABASE_URL` does not match, or Alembic was run outside the repo root. Start Postgres with `docker-compose.native.yml` (if using Compose), export root `.env`, and run `alembic upgrade head` from the repo root where `alembic.ini` and `migrations/` live. |
+| Backend ignores values in root `.env` | `backend/config.py` loads `env_file=".env"` relative to CWD. Run `set -a && source .env && set +a` from the repo root before entering `backend/` for `uvicorn` or `celery`. |
 | Ollama connection error (`host.docker.internal` unresolved) | `.env.example` sets `OLLAMA_URL=http://host.docker.internal:11434` for Docker. Set `OLLAMA_URL=http://localhost:11434` natively. If Ollama is stopped, prose falls back to built-in templates. |
 | Frontend opens on `:3002` instead of `:3000` / CORS errors | Native `npm run dev` runs on `http://localhost:3002` (`frontend/package.json`); Docker publishes `http://localhost:3000`. Keep browser requests on `/api/*` via the Next.js rewrite proxy, or add `http://localhost:3002` to `CORS_ORIGINS` (default `http://localhost:3000,http://127.0.0.1:3000`). |
 | Scanner tool fails silently or hangs | Confirm optional binaries (`nmap`, `subfinder`, `whois`, `testssl.sh`, `sslscan`, `nikto`, etc.) are on `PATH`. See [`docs/troubleshooting.md`](troubleshooting.md) for per-module checks. |
