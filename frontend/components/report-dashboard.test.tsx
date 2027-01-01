@@ -1,3 +1,4 @@
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ReportDashboard } from './report-dashboard'
@@ -28,6 +29,51 @@ const successReport = {
   total_low: 0,
   total_informational: 0,
   findings: [],
+}
+
+const reportA = {
+  ...successReport,
+  total_high: 1,
+  total_low: 1,
+  findings: [
+    {
+      title: 'SQL injection vulnerability',
+      description: 'SQL injection description marker',
+      severity: 'High' as const,
+      cvss_score: 8.5,
+      evidence: 'api.example.com returned an unsafe SQL response',
+      remediation: 'Use parameterized queries',
+      priority: 1,
+      module: 'API',
+    },
+    {
+      title: 'Missing security header',
+      description: 'Security header description marker',
+      severity: 'Low' as const,
+      cvss_score: 3.1,
+      evidence: 'www.example.com is missing a security header',
+      remediation: 'Configure the required header',
+      priority: 5,
+      module: 'Web',
+    },
+  ],
+}
+
+const reportB = {
+  ...successReport,
+  total_low: 1,
+  findings: [
+    {
+      title: 'Open redirect vulnerability',
+      description: 'Open redirect description marker',
+      severity: 'Low' as const,
+      cvss_score: 4.2,
+      evidence: 'Redirect validation is missing',
+      remediation: 'Validate redirect destinations',
+      priority: 3,
+      module: 'Web',
+    },
+  ],
 }
 
 beforeEach(() => {
@@ -130,9 +176,9 @@ describe('ReportDashboard', () => {
 
     const btn = await screen.findByRole('button', { name: /check again/i })
     fireEvent.click(btn)
-    // button should be disabled while in flight
+
     await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(true))
-    // clicking again should not call getFindings a third time
+
     fireEvent.click(btn)
     expect(vi.mocked(getFindings)).toHaveBeenCalledTimes(2)
 
@@ -149,6 +195,7 @@ describe('ReportDashboard', () => {
     vi.mocked(getFindings)
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFindingsA = resolve }))
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFindingsB = resolve }))
+
     vi.mocked(getScanStatus)
       .mockImplementationOnce(() => new Promise((resolve) => { resolveStatusA = resolve }))
       .mockImplementationOnce(() => new Promise((resolve) => { resolveStatusB = resolve }))
@@ -156,15 +203,14 @@ describe('ReportDashboard', () => {
     const { rerender } = render(<ReportDashboard jobId="job-a" />)
     rerender(<ReportDashboard jobId="job-b" />)
 
-    // Report B is loading and does not show report A's eventual data.
     expect(screen.queryByText('No issues identified')).toBeNull()
 
     resolveStatusB({ job_id: 'job-b', domain: 'example-b.com', status: 'analysing', progress: 50, started_at: null, modules: {} })
     resolveFindingsB(successReport)
+
     expect(await screen.findByText('No issues identified')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'example-b.com' })).toBeTruthy()
 
-    // The late report A response must not overwrite report B.
     resolveStatusA({ job_id: 'job-a', domain: 'example-a.com', status: 'analysing', progress: 50, started_at: null, modules: {} })
     resolveFindingsA({
       ...successReport,
@@ -179,6 +225,7 @@ describe('ReportDashboard', () => {
     } as any)
 
     await new Promise((resolve) => setTimeout(resolve, 0))
+
     expect(screen.getByRole('heading', { name: 'example-b.com' })).toBeTruthy()
     expect(screen.queryByText('example-a.com')).toBeNull()
     expect(screen.queryByText('Late finding from A')).toBeNull()
@@ -186,9 +233,11 @@ describe('ReportDashboard', () => {
 
   it('allows a new report to load while the previous request is pending', async () => {
     let resolveFindingsA: (value: typeof successReport) => void = () => {}
+
     vi.mocked(getFindings)
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFindingsA = resolve }))
       .mockResolvedValueOnce(successReport)
+
     vi.mocked(getScanStatus).mockResolvedValue({
       job_id: 'job-b',
       domain: 'example-b.com',
@@ -206,14 +255,17 @@ describe('ReportDashboard', () => {
 
     resolveFindingsA(successReport)
     await new Promise((resolve) => setTimeout(resolve, 0))
+
     expect(screen.getByRole('heading', { name: 'example-b.com' })).toBeTruthy()
   })
 
   it('does not let a stale finally unlock a newer request', async () => {
     let resolveFindingsA: (value: typeof successReport) => void = () => {}
+
     vi.mocked(getFindings)
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFindingsA = resolve }))
       .mockImplementationOnce(() => new Promise(() => {}))
+
     vi.mocked(getScanStatus).mockResolvedValue({
       job_id: 'job-b',
       domain: 'example-b.com',
@@ -228,15 +280,18 @@ describe('ReportDashboard', () => {
 
     resolveFindingsA(successReport)
     await new Promise((resolve) => setTimeout(resolve, 0))
+
     expect(screen.queryByText('No issues identified')).toBeNull()
     expect(screen.getByRole('heading', { name: 'example-b.com' })).toBeTruthy()
   })
 
   it('does not let a late response overwrite a processing report', async () => {
     let resolveFindingsA: (value: typeof successReport) => void = () => {}
+
     vi.mocked(getFindings)
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFindingsA = resolve }))
       .mockRejectedValueOnce(processingError)
+
     vi.mocked(getScanStatus).mockResolvedValue({
       job_id: 'job-b',
       domain: 'example-b.com',
@@ -263,9 +318,11 @@ describe('ReportDashboard', () => {
 
   it('does not let a late response overwrite an error report', async () => {
     let resolveFindingsA: (value: typeof successReport) => void = () => {}
+
     vi.mocked(getFindings)
       .mockImplementationOnce(() => new Promise((resolve) => { resolveFindingsA = resolve }))
       .mockRejectedValueOnce(new Error('Failed to fetch'))
+
     vi.mocked(getScanStatus).mockResolvedValue({
       job_id: 'job-b',
       domain: 'example-b.com',
@@ -299,6 +356,7 @@ describe('ReportDashboard', () => {
       started_at: null,
       modules: {},
     })
+
     vi.mocked(getFindings).mockRejectedValue(processingError)
 
     render(<ReportDashboard jobId="job-1" />)
@@ -318,6 +376,7 @@ describe('ReportDashboard', () => {
       started_at: null,
       modules: {},
     })
+
     vi.mocked(getFindings).mockRejectedValue(processingError)
 
     render(<ReportDashboard jobId="job-1" />)
@@ -337,6 +396,7 @@ describe('ReportDashboard', () => {
       started_at: null,
       modules: {},
     })
+
     vi.mocked(getFindings).mockRejectedValue(processingError)
 
     render(<ReportDashboard jobId="job-1" />)
@@ -370,6 +430,7 @@ describe('ReportDashboard', () => {
       started_at: null,
       modules: {},
     })
+
     vi.mocked(getFindings)
       .mockRejectedValueOnce(processingError)
       .mockResolvedValueOnce(successReport)
@@ -393,6 +454,7 @@ describe('ReportDashboard', () => {
           }),
       )
       .mockRejectedValueOnce(processingError)
+
     vi.mocked(getScanStatus)
       .mockResolvedValueOnce({
         job_id: 'job-a',
@@ -426,4 +488,77 @@ describe('ReportDashboard', () => {
     expect(screen.queryByText('example-a.com')).toBeNull()
   })
 
+  it('resets report-specific filters and expanded rows when switching reports', async () => {
+    vi.mocked(getFindings)
+      .mockResolvedValueOnce(reportA)
+      .mockResolvedValueOnce(reportB)
+
+    const { rerender } = render(<ReportDashboard jobId="job-a" />)
+
+    expect(await screen.findByText('SQL injection vulnerability')).toBeTruthy()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by severity' }), {
+      target: { value: 'High' },
+    })
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search findings by title' }), {
+      target: { value: 'SQL' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /SQL injection vulnerability/i }))
+
+    expect(screen.getByText('SQL injection description marker')).toBeTruthy()
+
+    rerender(<ReportDashboard jobId="job-b" />)
+
+    expect(await screen.findByText('Open redirect vulnerability')).toBeTruthy()
+
+    expect(screen.getByRole('combobox', { name: 'Filter by severity' })).toHaveProperty(
+      'value',
+      'All',
+    )
+
+    expect(screen.getByRole('textbox', { name: 'Search findings by title' })).toHaveProperty(
+      'value',
+      '',
+    )
+
+    expect(screen.queryByText('SQL injection description marker')).toBeNull()
+    expect(screen.queryByText('Open redirect description marker')).toBeNull()
+  })
+
+  it('preserves filters and expanded rows when rerendering the same report', async () => {
+    vi.mocked(getFindings).mockResolvedValue(reportA)
+
+    const { rerender } = render(<ReportDashboard jobId="job-a" />)
+
+    expect(await screen.findByText('SQL injection vulnerability')).toBeTruthy()
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by severity' }), {
+      target: { value: 'High' },
+    })
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search findings by title' }), {
+      target: { value: 'SQL' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /SQL injection vulnerability/i }))
+
+    expect(screen.getByText('SQL injection description marker')).toBeTruthy()
+
+    rerender(<ReportDashboard jobId="job-a" />)
+
+    expect(screen.getByRole('combobox', { name: 'Filter by severity' })).toHaveProperty(
+      'value',
+      'High',
+    )
+
+    expect(screen.getByRole('textbox', { name: 'Search findings by title' })).toHaveProperty(
+      'value',
+      'SQL',
+    )
+
+    expect(screen.getByText('SQL injection description marker')).toBeTruthy()
+    expect(vi.mocked(getFindings)).toHaveBeenCalledTimes(1)
+  })
 })
