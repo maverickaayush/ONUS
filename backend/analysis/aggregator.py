@@ -217,8 +217,12 @@ def aggregate(module_results: List[dict]) -> dict:
                 existing['severity'] = f['severity']
         else:
             entry = dict(f)
-            # Guarantee found_by is always a list
-            if not isinstance(entry.get('found_by'), list):
+            # Guarantee found_by is always a list. Copy it: entry is a shallow
+            # copy, and the merge above appends to it - without this copy the
+            # caller's observation (f) would be mutated.
+            if isinstance(f.get('found_by'), list):
+                entry['found_by'] = list(f['found_by'])
+            else:
                 entry['found_by'] = [entry.get('module', 'unknown')]
             seen[key] = len(merged)
             merged.append(entry)
