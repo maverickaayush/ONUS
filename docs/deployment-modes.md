@@ -125,6 +125,15 @@ services:
     ports: !reset []
 ```
 
+**Prerequisites for the command below:**
+
+- The images are already built or pulled, with the
+  [worker dependency issue](#before-you-start-the-worker-on-this-commit)
+  addressed in them. The command assumes this and neither builds nor pulls.
+- The Subfinder config file exists. Create it with the `cp` step for
+  `provider-config.yaml` in the
+  [README quick start](../README.md#quick-start).
+
 ```bash
 docker compose -f docker-compose.yml -f offline.yml up -d --no-build --pull never
 ```
