@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bar,
   BarChart,
@@ -12,6 +12,7 @@ import {
 } from 'recharts'
 import {
   ChevronDown,
+  CircleDashed,
   Download,
   ExternalLink,
   Info,
@@ -92,8 +93,17 @@ function mapFinding(f: ApiFinding, i: number): UiFinding {
 type SortKey = 'severity' | 'cvss' | 'priority' | 'title'
 
 export function ReportDashboard({ jobId }: { jobId: string }) {
-  const [loading, setLoading] = useState(true)
-  const [failed, setFailed] = useState(false)
+  type ReportLoadState = 'loading' | 'processing' | 'error' | 'ready'
+  const [loadState, setLoadState] = useState<ReportLoadState>('loading')
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
+  const requestIdRef = useRef(0)
+  const domainRequestIdRef = useRef(0)
+  const domainRequestActiveRef = useRef(false)
+  const activeRequestIdRef = useRef<string | null>(null)
+  const activeJobIdRef = useRef<string | null>(null)
+  const domainJobIdRef = useRef<string | null>(null)
+  const loadedJobIdRef = useRef<string | null>(null)
   const [domain, setDomain] = useState<string>('')
   const [data, setData] = useState<{
     summary: string
@@ -112,11 +122,31 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
   const [expanded, setExpanded] = useState<number | null>(null)
 
-  async function load() {
-    setLoading(true)
-    setFailed(false)
-    try {
-      const res = await getFindings(jobId)
+  async function load(targetJobId: string = jobId) {
+    // Duplicate manual retries for the same report are ignored while a request
+    // for that report is already in flight. A different report may still load.
+    if (activeJobIdRef.current === targetJobId && activeRequestIdRef.current !== null) return
+
+    const requestId = `${targetJobId}:${++requestIdRef.current}`
+    activeJobIdRef.current = targetJobId
+    activeRequestIdRef.current = requestId
+
+    // A new report enters an explicit loading state and clears data from the
+    // previous report. A manual retry of the same report keeps its current
+    // processing/error state while marking the check as in progress.
+    const isNewReport = loadedJobIdRef.current !== targetJobId
+    if (isNewReport) {
+      setLoadState('loading')
+      setErrorMessage(null)
+      setData(null)
+      setDomain('')
+    }
+    loadedJobIdRef.current = targetJobId
+    setChecking(true)
+
+    const findingsPromise = getFindings(targetJobId).then((res) => {
+      // Ignore responses from superseded reports or requests.
+      if (requestId !== activeRequestIdRef.current || targetJobId !== activeJobIdRef.current) return res
       setData({
         summary: res.executive_summary || '',
         risk: res.risk_score ?? 0,
@@ -129,27 +159,85 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
         },
         findings: (res.findings ?? []).map(mapFinding),
       })
+      setLoadState('ready')
+      setErrorMessage(null)
       // TODO(analytics): `report_generated` is fundamentally a BACKEND event
       // (the PDF is rendered server-side in reports/generator.py). The frontend
       // only ever *views* an already-generated report, so firing it here would
       // conflate "generated" with "viewed" and double-count on reloads. Emit it
       // from the backend when the PDF is first written, or add a dedicated
       // "report_ready" transition to the status payload and fire it there once.
+      return res
+    })
+
+    try {
+      await findingsPromise
     } catch (err) {
-      // 202 (not ready yet) and genuine errors render identically, by design.
-      void (err instanceof ApiError)
-      setFailed(true)
+      // Ignore failures from superseded reports or requests.
+      if (requestId !== activeRequestIdRef.current || targetJobId !== activeJobIdRef.current) return
+      if (err instanceof ApiError && err.status === 202) {
+        setLoadState('processing')
+        const detail = err.message && err.message.length > 0 ? err.message : ''
+        setErrorMessage(
+          detail
+            ? `${detail}. The report is still processing.`
+            : 'The report is still processing.',
+        )
+      } else if (err instanceof ApiError) {
+        setLoadState('error')
+        setErrorMessage(
+          err.message && err.message.length > 0
+            ? err.message
+            : `Request failed (HTTP ${err.status}).`,
+        )
+      } else if (err instanceof Error) {
+        setLoadState('error')
+        setErrorMessage(
+          err.message && err.message.length > 0
+            ? err.message
+            : 'Could not reach the server. Is the backend running?',
+        )
+      } else {
+        setLoadState('error')
+        setErrorMessage('Could not load findings.')
+      }
     } finally {
-      setLoading(false)
+      if (requestId === activeRequestIdRef.current && targetJobId === activeJobIdRef.current) {
+        setChecking(false)
+        activeRequestIdRef.current = null
+        activeJobIdRef.current = null
+      }
     }
   }
 
   useEffect(() => {
-    load()
-    // Label only - a single non-polling fetch to name the target in the header.
+    load(jobId)
+
+    // Domain labeling is fetched only when the report changes, not on retry.
+    const domainRequestId = `${jobId}:${++domainRequestIdRef.current}`
+    domainRequestActiveRef.current = true
+    domainJobIdRef.current = jobId
     getScanStatus(jobId)
-      .then((s) => setDomain(s.domain))
-      .catch(() => setDomain(''))
+      .then((s) => {
+        if (domainRequestActiveRef.current && domainRequestId === `${jobId}:${domainRequestIdRef.current}` && jobId === domainJobIdRef.current) {
+          setDomain(s.domain)
+        }
+      })
+      .catch(() => {
+        if (domainRequestActiveRef.current && domainRequestId === `${jobId}:${domainRequestIdRef.current}` && jobId === domainJobIdRef.current) {
+          setDomain('')
+        }
+      })
+
+    return () => {
+      // Invalidate any request from this report so its late resolution cannot
+      // update a newer or unmounted report.
+      activeRequestIdRef.current = null
+      activeJobIdRef.current = null
+      domainRequestActiveRef.current = false
+      domainJobIdRef.current = null
+      loadedJobIdRef.current = null
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId])
 
@@ -215,17 +303,47 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
       <Motif kind="magnifier" tone="ink" rotate={-9} opacity={0.07}
         className="left-[2%] top-[26%] hidden h-[250px] w-[250px] 2xl:block" />
       <div className="mx-auto max-w-[1080px] px-6 py-8">
-        {failed ? (
-          <Panel className="flex flex-col items-center gap-4 p-10 text-center">
-            <TriangleAlert className="h-7 w-7 text-high" strokeWidth={1.6} />
+        {loadState === 'processing' ? (
+          <Panel
+            className="flex flex-col items-center gap-4 p-10 text-center"
+            role="status"
+            aria-live="polite"
+            aria-busy={checking}
+          >
+            <CircleDashed className="h-7 w-7 animate-spin text-accent" strokeWidth={1.6} aria-hidden="true" />
             <p className="max-w-[420px] text-[13.5px] leading-relaxed text-ink-dim">
-              Failed to load findings. The scan may still be processing.
+              {errorMessage || 'The report is still processing. Check again in a moment.'}
             </p>
             <button
-              onClick={load}
-              className="rounded-md bg-accent px-4 py-2 text-[13px] font-semibold text-white hover:bg-accent/90"
+              type="button"
+              onClick={() => load()}
+              disabled={checking}
+              aria-busy={checking}
+              aria-label="Check again (retry)"
+              className="rounded-md bg-accent px-4 py-2 text-[13px] font-semibold text-white hover:bg-accent/90 disabled:opacity-60"
             >
-              Retry
+              {checking ? 'Checking…' : 'Check again'}
+            </button>
+          </Panel>
+        ) : loadState === 'error' ? (
+          <Panel
+            className="flex flex-col items-center gap-4 p-10 text-center"
+            role="alert"
+            aria-live="assertive"
+          >
+            <TriangleAlert className="h-7 w-7 text-high" strokeWidth={1.6} />
+            <p className="max-w-[420px] text-[13.5px] leading-relaxed text-ink-dim">
+              {errorMessage || 'Failed to load findings.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => load()}
+              disabled={checking}
+              aria-busy={checking}
+              aria-label="Retry (check again)"
+              className="rounded-md bg-accent px-4 py-2 text-[13px] font-semibold text-white hover:bg-accent/90 disabled:opacity-60"
+            >
+              {checking ? 'Retrying…' : 'Retry'}
             </button>
           </Panel>
         ) : (
@@ -234,13 +352,13 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
             <div className="grid gap-5 lg:grid-cols-[280px_1fr]">
               <Panel className="relative flex items-center justify-center p-6 onus-fade-up">
                 <SchematicCorners />
-                {loading || !data ? <RingSkeleton /> : <RiskScoreRing score={data.risk} />}
+                {loadState === 'loading' || !data ? <RingSkeleton /> : <RiskScoreRing score={data.risk} />}
               </Panel>
 
               <div className="grid gap-5">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                   {SEVERITY_ORDER.map((sev, i) =>
-                    loading || !data ? (
+                    loadState === 'loading' || !data ? (
                       <CardSkeleton key={sev} />
                     ) : (
                       <StatCard key={sev} severity={sev} count={data.counts[sev]} delay={i * 40} />
@@ -261,7 +379,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
                   <Sparkles className="h-3 w-3" strokeWidth={1.8} />
                   AI-generated narrative
                 </span>
-                {loading || !data ? (
+                {loadState === 'loading' || !data ? (
                   <div className="space-y-2.5">
                     <div className="h-3.5 w-full animate-pulse rounded bg-raised-2" />
                     <div className="h-3.5 w-[92%] animate-pulse rounded bg-raised-2" />
@@ -291,9 +409,14 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
                 empty) gets the emblem-anchored all-clear moment (signature
                 placement, 4 of 4) instead of an empty table. While loading, a
                 calm text placeholder (brief: skeletons only for cards/summary). */}
-            {loading || !data ? (
+            {loadState === 'loading' || !data ? (
               <div className="mt-8">
-                <Panel className="px-6 py-16 text-center text-[13px] text-ink-faint">
+                <Panel
+                  className="px-6 py-16 text-center text-[13px] text-ink-faint"
+                  role="status"
+                  aria-live="polite"
+                  aria-busy={checking}
+                >
                   Loading findings…
                 </Panel>
               </div>
