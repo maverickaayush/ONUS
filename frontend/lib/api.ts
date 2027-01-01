@@ -105,7 +105,7 @@ export interface ApiFinding {
   title: string
   description?: string
   severity: Severity
-  cvss_score: number
+  cvss_score?: number | null
   cvss_vector?: string
   owasp_category?: string | null
   cve_reference?: string | null
