@@ -57,7 +57,7 @@ interface UiFinding {
   id: number
   title: string
   severity: Severity
-  cvss: number
+  cvss: number | null
   cvssVector?: string
   owasp: string
   module: string
@@ -70,12 +70,23 @@ interface UiFinding {
   verificationNote?: string
 }
 
-function mapFinding(f: ApiFinding, i: number): UiFinding {
+export function normalizeCvssScore(score: number | null | undefined): number | null {
+  return typeof score === 'number' && Number.isFinite(score) ? score : null
+}
+
+export function compareCvssScores(a: number | null, b: number | null, dir: 1 | -1): number {
+  if (a === null && b === null) return 0
+  if (a === null) return 1
+  if (b === null) return -1
+  return (a - b) * dir
+}
+
+export function mapFinding(f: ApiFinding, i: number): UiFinding {
   return {
     id: i,
     title: f.title,
     severity: normalizeSeverity(f.severity),
-    cvss: typeof f.cvss_score === 'number' ? f.cvss_score : 0,
+    cvss: normalizeCvssScore(f.cvss_score),
     cvssVector: f.cvss_vector || undefined,
     owasp: f.owasp_category || '-',
     module: f.module,
@@ -165,9 +176,9 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
     )
     const dir = sortDir === 'asc' ? 1 : -1
     return [...rows].sort((a, b) => {
+      if (sortKey === 'cvss') return compareCvssScores(a.cvss, b.cvss, dir)
       let c = 0
       if (sortKey === 'severity') c = SEVERITY[a.severity].order - SEVERITY[b.severity].order
-      else if (sortKey === 'cvss') c = a.cvss - b.cvss
       else if (sortKey === 'priority') c = a.priority - b.priority
       else c = a.title.localeCompare(b.title)
       return c * dir
@@ -530,9 +541,13 @@ function FindingRow({ f, open, onToggle }: { f: UiFinding; open: boolean; onTogg
           </span>
         </td>
         <td className="whitespace-nowrap px-4 py-3">
-          <span className="tnum font-mono text-[13px] font-medium" style={{ color: cvssColor(f.cvss) }}>
-            {f.cvss.toFixed(1)}
-          </span>
+          {f.cvss === null ? (
+            <span className="font-mono text-[12px] text-ink-faint">Unscored</span>
+          ) : (
+            <span className="tnum font-mono text-[13px] font-medium" style={{ color: cvssColor(f.cvss) }}>
+              {f.cvss.toFixed(1)}
+            </span>
+          )}
         </td>
         <td className="whitespace-nowrap px-4 py-3 text-[12px] text-ink-dim">{f.owasp}</td>
         <td className="whitespace-nowrap px-4 py-3">
