@@ -220,6 +220,11 @@ Env vars, set via `.env` (copied from `.env.example`):
 | `SECRET_KEY` | `change_me_to_a_long_random_string` | Backend secret key |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | FastAPI allowed hosts |
 | `OLLAMA_URL` | `http://host.docker.internal:11434` | Where the backend/worker reach Ollama |
+| `OLLAMA_AUTH_TOKEN` | `""` (empty) | Optional bearer token sent as `Authorization: Bearer ...` for protected/Modal-hosted Ollama endpoints; leave empty for local Ollama |
+| `LLM_PROVIDER` | `ollama` | Plain-English prose provider: `ollama` (default, runs `qwen2.5:7b` at `OLLAMA_URL`) or `github` (GitHub Models OpenAI-compatible API). Any value other than `github` uses the `ollama` path |
+| `GITHUB_MODELS_URL` | `https://models.github.ai/inference` | Base URL for GitHub Models (`POST {GITHUB_MODELS_URL}/chat/completions`) when `LLM_PROVIDER=github` |
+| `GITHUB_MODELS_MODEL` | `openai/gpt-4o-mini` | Model ID requested from GitHub Models when `LLM_PROVIDER=github` |
+| `GITHUB_MODELS_TOKEN` | `""` (empty) | GitHub token with **Models: Read** permission, sent as `Authorization: Bearer ...` when `LLM_PROVIDER=github` (keep in `.env`, never commit) |
 | `SCAN_TIMEOUT_MULTIPLIER` | `1.5` | Scales every module's tool/Celery timeout - real-world targets are slower than lab targets; drop to `1.0` for lab-tuned timings |
 | `MAX_CONCURRENT_SCANS` | `3` | Concurrent-scan cap (resource-exhaustion / target-politeness guard, also sizes the DB connection pool) |
 | `ONUS_ENV` | `development` | `development` (self-hosted localhost — weak secrets only warn) or `production` (weak `SECRET_KEY`/Postgres password become a hard boot failure) |
@@ -238,6 +243,12 @@ a login or a queue. Leave them off unless you're intentionally building a
 multi-user hosted deployment - the managed [tryonus.tech](https://tryonus.tech)
 instance is the one that turns them on.
 
+**LLM provider notes, fallback & external data:**
+- **Scope:** Only the plain-English description/remediation step calls an LLM (`backend/analysis/ollama_client.py`). Deterministic CVSS v3.1 scoring never touches any LLM.
+- **Token handling:** Store `GITHUB_MODELS_TOKEN` and `OLLAMA_AUTH_TOKEN` only in `.env` (never commit tokens). `OLLAMA_AUTH_TOKEN` is sent only when non-empty.
+- **Fallback behavior:** If the selected provider is unreachable, times out, returns an HTTP error (e.g., missing/invalid `GITHUB_MODELS_TOKEN`), or fails to produce valid JSON after 3 attempts, ONUS automatically falls back to deterministic rule-based templates (`_rule_based_fallback`) instead of failing the scan. Setting `LLM_PROVIDER=github` does not automatically fall back to local Ollama on failure.
+- **Docker Compose note:** The default `docker-compose.yml` only passes `OLLAMA_URL` into the `backend` and `worker` containers—it does **not** pass `LLM_PROVIDER`, `GITHUB_MODELS_URL`, `GITHUB_MODELS_MODEL`, `GITHUB_MODELS_TOKEN`, or `OLLAMA_AUTH_TOKEN`. Add them to the service `environment:` (or an override/env file) if you want to use GitHub Models or a protected Ollama endpoint under Compose.
+- **External data implications:** With local `ollama`, finding text stays on your machine. With `github` (or a remote/Modal `OLLAMA_URL`), the target domain, context metadata, and **evidence excerpts for up to 50 AI-eligible findings** (`STRATEGY_AI`) are sent to that external endpoint for prose generation—only enable this for targets where external processing is permitted.
 ## Analytics (optional)
 
 ONUS has **no analytics by default** - nothing loads and no data leaves the
