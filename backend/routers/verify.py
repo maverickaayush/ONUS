@@ -23,10 +23,8 @@ schemas.normalize_domain). Cross-host redirects are NOT followed, so an open
 redirect on the target can never be used to fake ownership.
 """
 import hashlib
-import ipaddress
 import logging
 import secrets
-import socket
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
 
@@ -35,6 +33,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
+import net_guard
 from config import settings
 from database import get_db
 from models import DomainVerification
@@ -100,24 +99,9 @@ def _validate_resolved_host(host: str) -> str:
     """Resolve `host` and reject if ANY resolved address is internal/reserved
     (SSRF guard). Returns a single validated IP to pin the connection to
     (DNS-rebinding safe: we connect to THIS address, not re-resolve). Raises
-    ValueError on resolution failure or a disallowed address."""
-    # An IP literal that slipped past normalize_domain: validate directly.
-    try:
-        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    except socket.gaierror:
-        raise ValueError("could not resolve host")
-    ips = {info[4][0] for info in infos}
-    if not ips:
-        raise ValueError("host did not resolve to any address")
-    for ip in ips:
-        a = ipaddress.ip_address(ip.split("%")[0])  # strip zone id
-        if (a.is_private or a.is_loopback or a.is_link_local or a.is_multicast
-                or a.is_reserved or a.is_unspecified):
-            # Covers loopback v4/v6, RFC1918, link-local incl. 169.254.169.254
-            # (cloud metadata), multicast, reserved, 0.0.0.0/::.
-            raise ValueError(f"host resolves to a disallowed address ({ip})")
-    v4 = [ip for ip in ips if ipaddress.ip_address(ip.split('%')[0]).version == 4]
-    return (v4 or sorted(ips))[0]
+    SsrfBlocked, a ValueError, on resolution failure or a disallowed address.
+    The rules are net_guard's, so verifying and scanning agree on them."""
+    return net_guard.resolve_public_ips(host)[0]
 
 
 def _safe_get(scheme: str, host: str, path: str, max_bytes: int) -> tuple[int, str]:

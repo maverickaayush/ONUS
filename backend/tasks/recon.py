@@ -13,6 +13,7 @@ import dns.resolver
 from celery.exceptions import SoftTimeLimitExceeded
 from whois.parser import WhoisEntry
 
+import net_guard
 from tasks.base_task import (
     BaseTask, normalize_finding, update_module_status,
     get_tool_version, build_module_result, scaled_timeout,
@@ -357,7 +358,15 @@ def _run_httpx(scan_id: str, domain: str, subdomains: List[str]) -> List[dict]:
     Returns the live-host dicts (also consumed by _run_naabu next) -
     'live_subdomain'/'outdated_tech' findings are built separately by
     _httpx_findings() from this same return value.
+
+    Only names that resolve to public addresses are probed. Dispatch checked the
+    target, not these, and public DNS often has records for internal hosts.
     """
+    public = net_guard.filter_public_hosts(subdomains)
+    if len(public) < len(set(subdomains)):
+        logger.warning("recon: skipped %d of %d subdomains without a public address for scan %s",
+                       len(set(subdomains)) - len(public), len(set(subdomains)), scan_id)
+    subdomains = public
     if not subdomains:
         return []
 
@@ -445,10 +454,11 @@ def _run_naabu(scan_id: str, domain: str, live_hosts: List[dict]) -> List[dict]:
     These are ADDITIONAL findings on newly-discovered subdomains - they
     supplement, not replace, nmap's scan of the primary domain.
     """
-    hosts = sorted({
+    # Checked again: httpx may have run for minutes since the first time.
+    hosts = net_guard.filter_public_hosts(sorted({
         urlparse(h['url']).hostname
         for h in live_hosts if h.get('url') and urlparse(h['url']).hostname
-    })
+    }))
     if not hosts:
         return []
 

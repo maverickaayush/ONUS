@@ -22,6 +22,10 @@ confidence='unverified' with a verification_note explaining why - it is
 NEVER dropped from the findings list. Silently dropping a finding here would
 reintroduce the exact silent-data-loss bug class ARCHITECTURE.md Section 4.3 warns
 about for the aggregator, just one stage later.
+
+Every re-issued request goes through net_guard, like the one it repeats: the
+target can change its DNS or its redirects between the scan and this stage. A
+blocked request is a failure to reproduce.
 """
 import logging
 import re
@@ -33,6 +37,7 @@ import requests
 import urllib3
 from playwright.sync_api import sync_playwright
 
+import net_guard
 from config import settings
 from tasks.base_task import mount_retry_adapter
 
@@ -111,6 +116,8 @@ _SQLI_TIME_TOLERANCE = 0.5
 # session there would silently change the exact request the XSS re-check
 # makes (requests' default headers merged into a Playwright context that
 # otherwise uses its own defaults) even for an unauthenticated scan.
+# verify_findings() closes it after every scan, so that an address pinned for
+# one scan is looked up again for the next.
 _DEFAULT_CLIENT = mount_retry_adapter(requests.Session())
 
 
@@ -131,7 +138,7 @@ def verify_open_redirect(finding: dict, session: Optional[requests.Session] = No
     the same authenticated cookies/headers the original detection used
     (see verify_findings's docstring) - falls back to _DEFAULT_CLIENT
     (retry/backoff on 429/502/503/504) otherwise."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _DEFAULT_CLIENT)
     vt = finding.get('verification_target') or {}
     url, param, payload = vt.get('url'), vt.get('param'), vt.get('payload')
     if not (url and param and payload):
@@ -149,7 +156,7 @@ def verify_open_redirect(finding: dict, session: Optional[requests.Session] = No
 
 def verify_path_traversal(finding: dict, session: Optional[requests.Session] = None) -> dict:
     """Source: owasp.py's test_path_traversal."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _DEFAULT_CLIENT)
     vt = finding.get('verification_target') or {}
     url, param, payload = vt.get('url'), vt.get('param'), vt.get('payload')
     if not url:
@@ -172,7 +179,7 @@ def verify_path_traversal(finding: dict, session: Optional[requests.Session] = N
 def verify_sensitive_file_exposure(finding: dict, session: Optional[requests.Session] = None) -> dict:
     """Source: enumeration.py's exposed_sensitive_file, keyed off its
     _SENSITIVE_FILES list."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _DEFAULT_CLIENT)
     vt = finding.get('verification_target') or {}
     url, filename = vt.get('url'), vt.get('filename')
     if not (url and filename):
@@ -194,7 +201,7 @@ def verify_directory_listing(finding: dict, session: Optional[requests.Session] 
     """Source: webscan.py's Nikto integration - dispatched off the same
     directory-listing text-match webscan.py uses to set verifiable=True at
     generation time (not a dedicated headers.py autoindex check)."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _DEFAULT_CLIENT)
     vt = finding.get('verification_target') or {}
     url = vt.get('url')
     if not url:
@@ -216,7 +223,7 @@ def verify_sqli_time_based(finding: dict, session: Optional[requests.Session] = 
     Implemented so the dispatch table is complete the day a module starts
     emitting this type - unreachable on real scans today.
     """
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _DEFAULT_CLIENT)
     vt = finding.get('verification_target') or {}
     url, param, payload = vt.get('url'), vt.get('param'), vt.get('payload')
     expected_delay = vt.get('expected_delay_seconds')
@@ -298,8 +305,17 @@ def _xss_payload_fires(url: str, params: dict, marker: str,
 
     full_url = _merge_url_params(url, params)
 
+    # Chromium does its own DNS and follows redirects, so pin it from outside:
+    # the target's name leads to its validated address, and no other name or
+    # address leads anywhere. The payload runs inline in the target's own page,
+    # so it needs nothing else.
+    host = urlsplit(full_url).hostname or ''
+    ip = net_guard.resolve_public_ips(host)[0]
+    address = f'[{ip}]' if ':' in ip else ip
+    resolver_rules = f'--host-resolver-rules=MAP {host} {address}, MAP * ~NOTFOUND'
+
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=['--no-sandbox', '--disable-gpu'])
+        browser = p.chromium.launch(args=['--no-sandbox', '--disable-gpu', resolver_rules])
         try:
             if session is not None:
                 context = browser.new_context(extra_http_headers=dict(session.headers))
@@ -382,6 +398,13 @@ def verify_findings(findings: List[dict], enabled: bool = True,
     if not enabled:
         return findings
 
+    try:
+        return _verify_each(findings, session)
+    finally:
+        _DEFAULT_CLIENT.close()
+
+
+def _verify_each(findings: List[dict], session: Optional[requests.Session]) -> List[dict]:
     start = time.monotonic()
     budget_exceeded = False
 

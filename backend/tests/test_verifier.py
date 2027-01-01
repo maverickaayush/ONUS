@@ -322,6 +322,11 @@ class TestXssPayloadFiresPlaywrightWiring:
     fully mocked sync_playwright() chain rather than a real browser (real
     Chromium is exercised separately, outside pytest, see docs/ai.md)."""
 
+    @pytest.fixture(autouse=True)
+    def _public_target(self):
+        with patch('net_guard.resolve_public_ips', return_value=['93.184.216.34']):
+            yield
+
     def _mock_playwright(self, dialog_message):
         """Build a mock sync_playwright() whose page.goto() synchronously
         invokes whatever handler got registered via page.on('dialog', ...),
