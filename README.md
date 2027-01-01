@@ -247,8 +247,8 @@ instance is the one that turns them on.
 - **Scope:** Only the plain-English description/remediation step calls an LLM (`backend/analysis/ollama_client.py`). Deterministic CVSS v3.1 scoring never touches any LLM.
 - **Token handling:** Store `GITHUB_MODELS_TOKEN` and `OLLAMA_AUTH_TOKEN` only in `.env` (never commit tokens). `OLLAMA_AUTH_TOKEN` is sent only when non-empty.
 - **Fallback behavior:** If the selected provider is unreachable, times out, returns an HTTP error (e.g., missing/invalid `GITHUB_MODELS_TOKEN`), or fails to produce valid JSON after 3 attempts, ONUS automatically falls back to deterministic rule-based templates (`_rule_based_fallback`) instead of failing the scan. Setting `LLM_PROVIDER=github` does not automatically fall back to local Ollama on failure.
-- **External data implications:** With local `ollama`, finding text stays on your machine. With `github` (or a remote/Modal `OLLAMA_URL`), the target domain, context metadata, and up to the top 50 priority findings are sent to that external endpoint for prose generation—only enable this for targets where external processing is permitted.
-
+- **Docker Compose note:** The default `docker-compose.yml` only passes `OLLAMA_URL` into the `backend` and `worker` containers—it does **not** pass `LLM_PROVIDER`, `GITHUB_MODELS_URL`, `GITHUB_MODELS_MODEL`, `GITHUB_MODELS_TOKEN`, or `OLLAMA_AUTH_TOKEN`. Add them to the service `environment:` (or an override/env file) if you want to use GitHub Models or a protected Ollama endpoint under Compose.
+- **External data implications:** With local `ollama`, finding text stays on your machine. With `github` (or a remote/Modal `OLLAMA_URL`), the target domain, context metadata, and **evidence excerpts for up to 50 AI-eligible findings** (`STRATEGY_AI`) are sent to that external endpoint for prose generation—only enable this for targets where external processing is permitted.
 ## Analytics (optional)
 
 ONUS has **no analytics by default** - nothing loads and no data leaves the
