@@ -26,6 +26,7 @@ import {
   getScanStatus,
   reportPdfUrl,
   type ApiFinding,
+  type ScanStatusResponse,
   type Severity,
 } from '@/lib/api'
 import {
@@ -102,6 +103,9 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
   const domainRequestActiveRef = useRef(false)
   const activeRequestIdRef = useRef<string | null>(null)
   const activeJobIdRef = useRef<string | null>(null)
+  const scanStatusPromiseRef = useRef<Promise<ScanStatusResponse> | null>(null)
+  const scanStatusJobRef = useRef<string | null>(null)
+  const lastFindingsWas202Ref = useRef(false)
   const domainJobIdRef = useRef<string | null>(null)
   const loadedJobIdRef = useRef<string | null>(null)
   const [domain, setDomain] = useState<string>('')
@@ -122,10 +126,37 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
   const [expanded, setExpanded] = useState<number | null>(null)
 
+  function scanStatusPromise(targetJobId: string) {
+    if (scanStatusJobRef.current === targetJobId && scanStatusPromiseRef.current) {
+      return scanStatusPromiseRef.current
+    }
+    const promise = getScanStatus(targetJobId).then((status) => status)
+      .catch((error) => {
+        // Keep the rejected promise cached for this report so the domain label
+        // request and the HTTP 202 handler reuse one status request. Report
+        // changes and eligible retries clear it separately.
+        throw error
+      })
+    scanStatusJobRef.current = targetJobId
+    scanStatusPromiseRef.current = promise
+    return promise
+  }
+
   async function load(targetJobId: string = jobId) {
     // Duplicate manual retries for the same report are ignored while a request
     // for that report is already in flight. A different report may still load.
     if (activeJobIdRef.current === targetJobId && activeRequestIdRef.current !== null) return
+
+    // A manual retry after an HTTP 202 needs a fresh scan status. Retries after
+    // other outcomes can reuse the cached status request for this report.
+    const isNewReport = loadedJobIdRef.current !== targetJobId
+    if (isNewReport) {
+      lastFindingsWas202Ref.current = false
+    }
+    if (!isNewReport && lastFindingsWas202Ref.current) {
+      scanStatusPromiseRef.current = null
+      scanStatusJobRef.current = targetJobId
+    }
 
     const requestId = `${targetJobId}:${++requestIdRef.current}`
     activeJobIdRef.current = targetJobId
@@ -134,7 +165,6 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
     // A new report enters an explicit loading state and clears data from the
     // previous report. A manual retry of the same report keeps its current
     // processing/error state while marking the check as in progress.
-    const isNewReport = loadedJobIdRef.current !== targetJobId
     if (isNewReport) {
       setLoadState('loading')
       setErrorMessage(null)
@@ -147,6 +177,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
     const findingsPromise = getFindings(targetJobId).then((res) => {
       // Ignore responses from superseded reports or requests.
       if (requestId !== activeRequestIdRef.current || targetJobId !== activeJobIdRef.current) return res
+      lastFindingsWas202Ref.current = false
       setData({
         summary: res.executive_summary || '',
         risk: res.risk_score ?? 0,
@@ -175,15 +206,41 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
     } catch (err) {
       // Ignore failures from superseded reports or requests.
       if (requestId !== activeRequestIdRef.current || targetJobId !== activeJobIdRef.current) return
+      lastFindingsWas202Ref.current = false
       if (err instanceof ApiError && err.status === 202) {
-        setLoadState('processing')
-        const detail = err.message && err.message.length > 0 ? err.message : ''
-        setErrorMessage(
-          detail
-            ? `${detail}. The report is still processing.`
-            : 'The report is still processing.',
-        )
+        // A 202 can also represent a scan that has already failed or been
+        // cancelled. Use the scan status already fetched for this report to
+        // show a terminal message in those cases. If that status cannot be
+        // verified, say so instead of claiming the scan is still processing.
+        let scanStatus: ScanStatusResponse | null = null
+        let statusUnavailable = false
+        try {
+          scanStatus = await scanStatusPromise(targetJobId)
+        } catch {
+          statusUnavailable = true
+        }
+        if (requestId !== activeRequestIdRef.current || targetJobId !== activeJobIdRef.current) return
+        lastFindingsWas202Ref.current = true
+        if (statusUnavailable) {
+          setLoadState('processing')
+          setErrorMessage("Could not verify the scan's current state. Check again in a moment.")
+        } else if (scanStatus?.status === 'failed') {
+          setLoadState('error')
+          setErrorMessage('The scan failed and cannot continue.')
+        } else if (scanStatus?.status === 'cancelled') {
+          setLoadState('error')
+          setErrorMessage('This scan was cancelled.')
+        } else {
+          setLoadState('processing')
+          const detail = err.message && err.message.length > 0 ? err.message : ''
+          setErrorMessage(
+            detail
+              ? `${detail}. The report is still processing.`
+              : 'The report is still processing.',
+          )
+        }
       } else if (err instanceof ApiError) {
+        lastFindingsWas202Ref.current = false
         setLoadState('error')
         setErrorMessage(
           err.message && err.message.length > 0
@@ -191,6 +248,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
             : `Request failed (HTTP ${err.status}).`,
         )
       } else if (err instanceof Error) {
+        lastFindingsWas202Ref.current = false
         setLoadState('error')
         setErrorMessage(
           err.message && err.message.length > 0
@@ -198,6 +256,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
             : 'Could not reach the server. Is the backend running?',
         )
       } else {
+        lastFindingsWas202Ref.current = false
         setLoadState('error')
         setErrorMessage('Could not load findings.')
       }
@@ -211,13 +270,12 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
   }
 
   useEffect(() => {
-    load(jobId)
-
     // Domain labeling is fetched only when the report changes, not on retry.
+    // Reuse the same scan-status request for terminal-state handling in load().
     const domainRequestId = `${jobId}:${++domainRequestIdRef.current}`
     domainRequestActiveRef.current = true
     domainJobIdRef.current = jobId
-    getScanStatus(jobId)
+    scanStatusPromise(jobId)
       .then((s) => {
         if (domainRequestActiveRef.current && domainRequestId === `${jobId}:${domainRequestIdRef.current}` && jobId === domainJobIdRef.current) {
           setDomain(s.domain)
@@ -229,6 +287,8 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
         }
       })
 
+    load(jobId)
+
     return () => {
       // Invalidate any request from this report so its late resolution cannot
       // update a newer or unmounted report.
@@ -237,6 +297,8 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
       domainRequestActiveRef.current = false
       domainJobIdRef.current = null
       loadedJobIdRef.current = null
+      scanStatusPromiseRef.current = null
+      scanStatusJobRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobId])

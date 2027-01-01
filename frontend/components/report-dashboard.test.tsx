@@ -289,4 +289,141 @@ describe('ReportDashboard', () => {
     expect(screen.queryByText('No issues identified')).toBeNull()
     expect(screen.getByRole('heading', { name: 'example-b.com' })).toBeTruthy()
   })
+
+  it('shows a terminal failure message when 202 is paired with a failed scan', async () => {
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'failed',
+      progress: 100,
+      started_at: null,
+      modules: {},
+    })
+    vi.mocked(getFindings).mockRejectedValue(processingError)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeTruthy()
+    expect(screen.getByText(/failed/i)).toBeTruthy()
+    expect(screen.queryByText(/processing/i)).toBeNull()
+  })
+
+  it('shows a terminal cancellation message when 202 is paired with a cancelled scan', async () => {
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'cancelled',
+      progress: 100,
+      started_at: null,
+      modules: {},
+    })
+    vi.mocked(getFindings).mockRejectedValue(processingError)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeTruthy()
+    expect(screen.getByText(/cancelled/i)).toBeTruthy()
+    expect(screen.queryByText(/processing/i)).toBeNull()
+  })
+
+  it('still shows processing when 202 is paired with an in-progress scan', async () => {
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+    vi.mocked(getFindings).mockRejectedValue(processingError)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    const status = await screen.findByRole('status')
+    expect(status).toBeTruthy()
+    expect(screen.getByText(/processing/i)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('shows a status-unavailable message when scan status cannot be verified after 202', async () => {
+    vi.mocked(getScanStatus).mockRejectedValue(new Error('status failed'))
+    vi.mocked(getFindings).mockRejectedValue(processingError)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    const status = await screen.findByRole('status')
+    expect(status).toBeTruthy()
+    expect(screen.getByText(/could not verify/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /check again/i })).toBeTruthy()
+    expect(screen.queryByText(/still processing/i)).toBeNull()
+    expect(vi.mocked(getScanStatus)).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries successfully after a terminal 202 response', async () => {
+    vi.mocked(getScanStatus).mockResolvedValueOnce({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'failed',
+      progress: 100,
+      started_at: null,
+      modules: {},
+    })
+    vi.mocked(getFindings)
+      .mockRejectedValueOnce(processingError)
+      .mockResolvedValueOnce(successReport)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    const retry = await screen.findByRole('button', { name: /retry/i })
+    fireEvent.click(retry)
+
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+  })
+
+  it('does not let a stale 202 overwrite a newer report', async () => {
+    let rejectFindingsA: (reason?: unknown) => void = () => {}
+
+    vi.mocked(getFindings)
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFindingsA = reject
+          }),
+      )
+      .mockRejectedValueOnce(processingError)
+    vi.mocked(getScanStatus)
+      .mockResolvedValueOnce({
+        job_id: 'job-a',
+        domain: 'example-a.com',
+        status: 'analysing',
+        progress: 50,
+        started_at: null,
+        modules: {},
+      })
+      .mockResolvedValueOnce({
+        job_id: 'job-b',
+        domain: 'example-b.com',
+        status: 'analysing',
+        progress: 50,
+        started_at: null,
+        modules: {},
+      })
+
+    const { rerender } = render(<ReportDashboard jobId="job-a" />)
+    rerender(<ReportDashboard jobId="job-b" />)
+
+    expect(await screen.findByRole('status')).toBeTruthy()
+    expect(screen.getByText(/processing/i)).toBeTruthy()
+
+    rejectFindingsA(processingError)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(screen.getByRole('status')).toBeTruthy()
+    expect(screen.getByText(/processing/i)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'example-b.com' })).toBeTruthy()
+    expect(screen.queryByText('example-a.com')).toBeNull()
+  })
+
 })
