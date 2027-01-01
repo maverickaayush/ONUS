@@ -4,9 +4,9 @@ What ONUS needs from the network when you build it, when you run it, and when
 you turn on optional services. Checked on 2027-01-01 at commit `a916712`
 (x86_64 Linux, Docker 29.10.2, Compose 5.8.1).
 
-**Short version:** ONUS cannot be built offline. Once the images exist, a scan of
-a local target completes with no outbound network, with fewer data sources and
-with the limits below. It is not a drop-in scanner for a private (RFC 1918) LAN.
+**Short version:** ONUS cannot be built offline. Once the images exist, the scan
+pipeline can complete with no outbound network, with fewer data sources and with
+the limits below. It does not scan targets on a private (RFC 1918) LAN.
 
 The labels in the tables mean:
 
@@ -33,7 +33,7 @@ network access, so it belongs to the build.
 | Mode | Outbound network | Status |
 |---|---|---|
 | Build images from source | Required | Verified that it fails without it |
-| Run, self-hosted defaults, prebuilt images, local target | Not required for a scan to complete | Verified, with the limits below |
+| Run, self-hosted defaults, prebuilt images, local test fixture | Not required for a scan to complete | Verified in a test-only setup; see [Private addresses](#private-addresses) |
 | Run, target on a private or loopback address | Not relevant: the scan is rejected | Verified (private address) |
 | Scan a public internet target | Required, to reach the target | From code |
 | AI prose from host Ollama | None beyond the host; installing and pulling the model needs network | Not verified. The fallback without Ollama is verified |
@@ -101,48 +101,41 @@ other reserved addresses. In the test, a hostname resolving to a Docker
 paused for an operator decision. No setting turns this off.
 
 So an isolated network using ordinary private addressing cannot be scanned. The
-successful run above used an internal Docker network numbered from a public
-range (`11.25.25.0/24`) purely so that the local fixture passed the guard. That
-is a test device, not a recommendation.
+successful run above used a test-only arrangement to get a local fixture past
+this guard. It is not a supported setup, so it is not described here.
 
 ## How this was checked
 
-Save this as `offline.yml`. The subnet must not overlap anything your host needs
-to reach:
+The run used the six default services on a Docker network marked
+`internal: true`, with `zap` limited to 2 GB instead of 4 GB for the test
+machine. The scan was started and read through the API from inside the backend
+container.
+
+To start the stack with no outbound network, build the images first with network
+access, then save this as `offline.yml`:
 
 ```yaml
 networks:
   default:
-    name: onus-offline
     internal: true
-    ipam:
-      config:
-        - subnet: 11.25.25.0/24
 services:
-  zap:
-    mem_limit: 2g   # lowered from 4g for the test machine
+  backend:
+    ports: !reset []
+  frontend:
+    ports: !reset []
 ```
-
-Build the images first with network access, then:
 
 ```bash
 docker compose -f docker-compose.yml -f offline.yml up -d --no-build --pull never
 ```
 
 From the worker, confirm that `curl https://example.com` and `curl http://1.1.1.1`
-fail. Attach a target you own to `onus-offline` with a dotted network alias
-(the test used a small nginx container with a self-signed certificate).
+fail.
 
-An internal network publishes no host ports, so the browser cannot reach the UI
-in this setup. The scan was started and read through the API from inside the
-backend container:
-
-```bash
-docker compose -f docker-compose.yml -f offline.yml exec backend \
-  curl -X POST http://localhost:8000/api/scan \
-  -H 'Content-Type: application/json' \
-  -d '{"domain":"<your-target-alias>","authorized":true}'
-```
+Without the `!reset` lines, the `3000:3000` and `8000:8000` mappings are inherited
+from `docker-compose.yml`. Docker 29.10.2 did not open those host ports on an
+internal network, but do not rely on that on other versions. Neither setting cuts
+the host off: it can still connect to a container's IP address on that network.
 
 ## Not covered
 
