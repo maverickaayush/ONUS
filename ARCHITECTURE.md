@@ -456,7 +456,10 @@ Key facts, easy to accidentally regress:
   the rules, and every request to a target goes through it:
   - Dispatch checks the target before a module starts.
   - Python code uses `guarded_request()` or `pin_session()`. They connect to
-    the checked address and check every redirect.
+    the checked address and check every redirect. The verifier opens its own
+    session for each run, because the production worker runs scans in threads.
+  - The verifier's headless browser can reach only the origin (scheme, host and
+    port) of the URL it checks. The scan's login goes only to that origin.
   - Names found during a scan go through `filter_public_hosts()`, and ZAP's
     login URL through `assert_public_host()`, before a tool gets them.
   - Limit: external tools do their own DNS and some follow redirects by

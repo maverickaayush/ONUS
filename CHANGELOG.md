@@ -8,6 +8,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Requests that missed the network guard now go through it: the verification
   stage (including its headless browser), recon's probes of discovered
   subdomains, and the login URL given to ZAP.
+- The verification stage's headless browser stays in the origin it checks, and
+  the scan's login headers and cookies are sent only there. Each verification
+  run has its own HTTP session, so scans that overlap cannot affect each other.
 - A target whose DNS turns private after dispatch now fails the module. Its URL
   is no longer passed on to the external tools.
 - 6to4 and site-local IPv6 addresses are blocked on every Python version. The

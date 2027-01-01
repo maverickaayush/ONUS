@@ -90,6 +90,10 @@ jobs:
           pip install -r backend/requirements.txt
           pip install -r backend/requirements-dev.txt
 
+      # test_network_boundaries.py runs the XSS re-check in real Chromium.
+      - name: Install headless Chromium
+        run: playwright install --with-deps --only-shell chromium
+
       - name: Run backend test suite
         working-directory: backend
         env:

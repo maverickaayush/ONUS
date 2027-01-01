@@ -39,10 +39,11 @@ class Network:
     def __init__(self, port):
         self.port = port
         self.dns = {TARGET: [[TARGET_IP]]}   # name -> answers, the last one repeats
-        self.pages = {}                      # path -> (status, headers, body) or a list of them
+        self.pages = {}                      # path -> (status, headers, body), a function, or a list
         self.contacted = []                  # addresses that got a connection
         self.lookups = []
         self.requests = []                   # (Host header, path)
+        self.headers = []                    # all headers of each request
         self.lock = threading.Lock()
 
     def getaddrinfo(self, host, *_a, **_k):
@@ -72,9 +73,12 @@ def net():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             net.requests.append((self.headers['Host'], self.path))
+            net.headers.append(self.headers)
             page = net.pages.get(self.path.split('?')[0], (200, {}, 'hello'))
             if isinstance(page, list):
                 page = page.pop(0) if len(page) > 1 else page[0]
+            if callable(page):
+                page = page()
             status, headers, body = page
             self.send_response(status)
             for k, v in headers.items():
@@ -82,6 +86,8 @@ def net():
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body.encode())
+
+        do_POST = do_GET
 
         def log_message(self, *_a):
             pass
@@ -382,7 +388,198 @@ def test_xss_browser_can_reach_only_the_checked_address(net, ip, address):
     net.dns[TARGET] = [[ip]]
     _, playwright = _verify('reflected_xss', dict(FINDINGS)['reflected_xss'])
     launch = playwright.return_value.__enter__.return_value.chromium.launch
-    assert f'--host-resolver-rules=MAP {TARGET} {address}, MAP * ~NOTFOUND' in launch.call_args.kwargs['args']
+    assert f'--host-resolver-rules=MAP {TARGET}:80 {address}, MAP * ~NOTFOUND' in launch.call_args.kwargs['args']
+
+
+def test_overlapping_runs_do_not_share_a_session(net):
+    # The production worker runs scans in threads. Here one run starts and ends
+    # while another one is between its two requests.
+    from analysis.verifier import verify_findings
+    net.dns[TARGET] = [[TARGET_IP], [OTHER_IP], ['10.0.0.1']]   # a third lookup would be blocked
+    started, other_is_done = threading.Event(), threading.Event()
+
+    def first_page():
+        started.set()
+        assert other_is_done.wait(10)
+        return 200, {'Set-Cookie': 'seen=first-run'}, 'Index of /'
+
+    listing = (200, {'Set-Cookie': 'seen=other-run'}, 'Index of /')
+    net.pages.update({'/first/1': first_page, '/first/2': listing, '/other': listing})
+
+    def findings(*paths):
+        return [{'type': 'nikto_finding', 'verifiable': True,
+                 'verification_target': {'url': f'http://{TARGET}{path}'}} for path in paths]
+
+    first, other = findings('/first/1', '/first/2'), findings('/other')
+    thread = threading.Thread(target=verify_findings, args=(first,))
+    thread.start()
+    try:
+        assert started.wait(10)
+        verify_findings(other)
+    finally:
+        other_is_done.set()
+        thread.join(10)
+
+    assert [f['confidence'] for f in first + other] == ['confirmed'] * 3
+    assert [path for _, path in net.requests] == ['/first/1', '/other', '/first/2']
+    assert net.contacted == [TARGET_IP, OTHER_IP, TARGET_IP]    # each run kept its own address
+    assert [h['Cookie'] for h in net.headers] == [None, None, 'seen=first-run']
+
+
+# ---------------------------------------------------------------------------
+# analysis/verifier.py: the headless browser, for real
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def browser_net(net):
+    """`net` for real Chromium. The target's checked address is this machine, and
+    `net.elsewhere` is the port of a second server, which writes down the headers
+    of every request that gets there in `net.reached`."""
+    from playwright.sync_api import Error, sync_playwright
+    try:
+        with sync_playwright() as p:
+            p.chromium.launch().close()
+    except Error:
+        if os.environ.get('CI'):   # never skip these there
+            raise
+        pytest.skip('needs: playwright install chromium')
+
+    reached, arrived = [], threading.Event()
+
+    class Elsewhere(BaseHTTPRequestHandler):
+        def do_GET(self):
+            reached.append(self.headers)
+            self.send_response(200)
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.end_headers()
+            arrived.set()
+
+        do_POST = do_OPTIONS = do_GET
+
+        def log_message(self, *_a):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Elsewhere)
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    net.elsewhere, net.reached, net.arrived = server.server_port, reached, arrived
+    with patch('net_guard.resolve_public_ips', return_value=['127.0.0.1']):
+        yield net
+    server.shutdown()
+    server.server_close()
+
+
+def _logged_in_session():
+    session = mount_retry_adapter(requests.Session())
+    session.headers['Authorization'] = 'Bearer secret-token'
+    session.cookies.set('sid', 'secret-cookie', domain=TARGET)
+    session.cookies.set('sso', 'not-for-the-target', domain='login.example')
+    session.cookies.set('tls', 'https-only', domain=TARGET, secure=True)
+    return session
+
+
+def _check_xss(net, session=None):
+    """Run the re-check in real Chromium and return the finding."""
+    from analysis.verifier import verify_findings
+    finding = {'type': 'reflected_xss', 'verifiable': True, 'verification_target': {
+        'url': f'http://{TARGET}:{net.port}/page', 'params': {'q': 'x'}, 'marker': 'M'}}
+    verify_findings([finding], session=session)
+    assert 'failed' not in finding['verification_note'], finding['verification_note']
+    return finding
+
+
+# Other origins: another port of the target, and names and addresses that all
+# lead to this machine unless the browser is stopped.
+ELSEWHERE = [f'http://{TARGET}:%d', 'http://127.0.0.1:%d', 'http://localhost:%d', 'http://other.localhost:%d']
+
+
+@pytest.mark.parametrize('logged_in', [False, True])
+def test_xss_browser_keeps_requests_and_credentials_in_the_origin(browser_net, logged_in):
+    net = browser_net
+    tries = ''.join("""
+        new Image().src = '%(o)s/image';
+        fetch('%(o)s/fetch', {mode: 'no-cors', credentials: 'include'}).catch(() => {});
+        navigator.sendBeacon('%(o)s/beacon', 'x');
+        window.open('%(o)s/popup');
+        document.body.append(Object.assign(document.createElement('iframe'), {src: '%(o)s/frame'}));
+        document.body.append(Object.assign(document.createElement('img'), {src: '/away?%(o)s'}));
+        try { new WebSocket('%(o)s/socket'.replace('http', 'ws')); } catch (e) {}
+        """ % {'o': o % net.elsewhere} for o in ELSEWHERE)
+    net.pages['/page'] = (200, {'Content-Type': 'text/html'},
+                          f"<body><script>{tries} fetch('/api'); alert('M')</script>")
+    net.pages['/away'] = [(302, {'Location': o % net.elsewhere + '/redirected'}, '') for o in ELSEWHERE]
+
+    assert _check_xss(net, _logged_in_session() if logged_in else None)['confidence'] == 'confirmed'
+    assert net.reached == []
+
+    paths = [path.split('?')[0] for _, path in net.requests]
+    assert {'/page', '/api', '/away'} <= set(paths)
+    for path, headers in zip(paths, net.headers):
+        assert headers['Authorization'] == ('Bearer secret-token' if logged_in else None), path
+        assert headers['Cookie'] == ('sid=secret-cookie' if logged_in else None), path
+
+
+@pytest.mark.parametrize('elsewhere', ELSEWHERE)
+def test_xss_browser_does_not_follow_the_page_to_another_origin(browser_net, elsewhere):
+    from analysis.verifier import verify_findings
+    browser_net.redirect('/page', elsewhere % browser_net.elsewhere + '/landing')
+    finding = {'type': 'reflected_xss', 'verifiable': True, 'verification_target': {
+        'url': f'http://{TARGET}:{browser_net.port}/page', 'params': {'q': 'x'}, 'marker': 'M'}}
+    verify_findings([finding], session=_logged_in_session())
+    assert finding['confidence'] == 'unverified' and 'ERR_BLOCKED_BY_CLIENT' in finding['verification_note']
+    assert browser_net.reached == []
+
+
+def test_xss_browser_stays_logged_in_after_a_redirect_in_the_origin(browser_net):
+    browser_net.redirect('/page', '/final')
+    browser_net.pages['/final'] = (200, {'Content-Type': 'text/html'}, "<script>alert('M')</script>")
+    assert _check_xss(browser_net, _logged_in_session())['confidence'] == 'confirmed'
+    assert [(h['Authorization'], h['Cookie']) for h in browser_net.headers[:2]] == [
+        ('Bearer secret-token', 'sid=secret-cookie')] * 2
+
+
+def test_xss_browser_credentials_stay_even_if_a_request_gets_out(browser_net):
+    # Popups are stopped only by the browser-wide limit. Without it they get out,
+    # and must still not take the login along.
+    from playwright.sync_api import BrowserType
+    launch = BrowserType.launch
+
+    def launch_without_limit(self, args):
+        assert any(', MAP * ~NOTFOUND' in a for a in args)
+        return launch(self, args=[a.replace(', MAP * ~NOTFOUND', '') for a in args])
+
+    browser_net.pages['/page'] = (200, {'Content-Type': 'text/html'}, f"""
+        <script>window.open('http://localhost:{browser_net.elsewhere}/popup'); alert('M')</script>
+        <img src="/wait">""")
+    browser_net.pages['/wait'] = lambda: (200, {}, str(browser_net.arrived.wait(5)))
+    with patch.object(BrowserType, 'launch', launch_without_limit):
+        _check_xss(browser_net, _logged_in_session())
+    assert browser_net.reached
+    for headers in browser_net.reached:
+        assert headers['Authorization'] is None and headers['Cookie'] is None
+
+
+@pytest.mark.parametrize('domain, secure, url, sent', [
+    (TARGET, False, f'http://{TARGET}/', True),
+    ('.example', False, f'http://{TARGET}/', True),
+    (TARGET, True, f'https://{TARGET}/', True),
+    (TARGET, True, f'http://{TARGET}/', False),
+    ('example', False, f'http://{TARGET}/', False),             # set for that host only
+    ('.target.example', False, 'http://eviltarget.example/', False),
+    ('login.example', False, f'http://{TARGET}/', False),
+])
+def test_xss_browser_gets_only_cookies_of_the_target(domain, secure, url, sent):
+    from analysis.verifier import _origin, _playwright_cookies_from_session
+    session = requests.Session()
+    session.cookies.set('sid', 'v', domain=domain, secure=secure)
+    cookies = _playwright_cookies_from_session(session, _origin(url))
+    assert [c['domain'] for c in cookies] == ([_origin(url)[1]] if sent else [])
+
+
+def test_origin_has_scheme_host_and_port():
+    from analysis.verifier import _origin
+    assert _origin('https://a.example/x') == _origin('https://A.example:443/y')
+    assert len({_origin(u) for u in ('https://a.example', 'http://a.example', 'https://a.example:80',
+                                     'https://b.example', 'https://a.example:8443')}) == 5
 
 
 # ---------------------------------------------------------------------------
