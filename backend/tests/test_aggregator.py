@@ -127,6 +127,23 @@ class TestAggregateEndToEnd:
         assert result['total'] == 1
         assert set(result['findings'][0]['found_by']) == {'webscan'}
 
+    def test_merging_found_by_does_not_mutate_input_observations(self):
+        """Regression: aggregate() shallow-copied the first observation, so
+        merging a duplicate's sources appended into the caller's found_by list."""
+        first = {'type': 'missing_hsts', 'target': 'example.com',
+                 'evidence': 'HSTS header missing', 'severity': 'Low',
+                 'found_by': ['headers']}
+        second = {'type': 'missing_hsts', 'target': 'example.com',
+                  'evidence': 'HSTS header missing', 'severity': 'Low',
+                  'found_by': ['nikto']}
+        result = aggregate([[first], [second]])
+        assert set(result['findings'][0]['found_by']) == {'headers', 'nikto'}
+        assert first['found_by'] == ['headers']
+        assert second['found_by'] == ['nikto']
+        # Replaying the same inputs yields the same merged result.
+        replay = aggregate([[first], [second]])
+        assert replay['findings'][0]['found_by'] == result['findings'][0]['found_by']
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
