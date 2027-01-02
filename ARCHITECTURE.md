@@ -460,6 +460,8 @@ Key facts, easy to accidentally regress:
     session for each run, because the production worker runs scans in threads.
   - The verifier's headless browser can reach only the origin (scheme, host and
     port) of the URL it checks. The scan's login goes only to that origin.
+    If the target redirects from HTTP to HTTPS during the check, that is another
+    origin, so the finding stays in the report as `unverified`.
   - Names found during a scan go through `filter_public_hosts()`, and ZAP's
     login URL through `assert_public_host()`, before a tool gets them.
   - Limit: external tools do their own DNS and some follow redirects by

@@ -433,8 +433,8 @@ def test_overlapping_runs_do_not_share_a_session(net):
 @pytest.fixture
 def browser_net(net):
     """`net` for real Chromium. The target's checked address is this machine, and
-    `net.elsewhere` is the port of a second server, which writes down the headers
-    of every request that gets there in `net.reached`."""
+    `net.elsewhere` is the port of a second server, which writes down the path and
+    headers of every request that gets there in `net.reached`."""
     from playwright.sync_api import Error, sync_playwright
     try:
         with sync_playwright() as p:
@@ -448,7 +448,7 @@ def browser_net(net):
 
     class Elsewhere(BaseHTTPRequestHandler):
         def do_GET(self):
-            reached.append(self.headers)
+            reached.append((self.path, self.headers))
             self.send_response(200)
             self.send_header('Access-Control-Allow-Origin', '*')
             self.end_headers()
@@ -491,19 +491,22 @@ def _check_xss(net, session=None):
 # lead to this machine unless the browser is stopped.
 ELSEWHERE = [f'http://{TARGET}:%d', 'http://127.0.0.1:%d', 'http://localhost:%d', 'http://other.localhost:%d']
 
+# A page's ways to send a request to origin %(o)s. /away redirects there.
+TRIES = """
+    new Image().src = '%(o)s/image';
+    fetch('%(o)s/fetch', {mode: 'no-cors', credentials: 'include'}).catch(() => {});
+    navigator.sendBeacon('%(o)s/beacon', 'x');
+    window.open('%(o)s/popup');
+    document.body.append(Object.assign(document.createElement('iframe'), {src: '%(o)s/frame'}));
+    document.body.append(Object.assign(document.createElement('img'), {src: '/away?%(o)s'}));
+    try { new WebSocket('%(o)s/socket'.replace('http', 'ws')); } catch (e) {}
+    """
+
 
 @pytest.mark.parametrize('logged_in', [False, True])
 def test_xss_browser_keeps_requests_and_credentials_in_the_origin(browser_net, logged_in):
     net = browser_net
-    tries = ''.join("""
-        new Image().src = '%(o)s/image';
-        fetch('%(o)s/fetch', {mode: 'no-cors', credentials: 'include'}).catch(() => {});
-        navigator.sendBeacon('%(o)s/beacon', 'x');
-        window.open('%(o)s/popup');
-        document.body.append(Object.assign(document.createElement('iframe'), {src: '%(o)s/frame'}));
-        document.body.append(Object.assign(document.createElement('img'), {src: '/away?%(o)s'}));
-        try { new WebSocket('%(o)s/socket'.replace('http', 'ws')); } catch (e) {}
-        """ % {'o': o % net.elsewhere} for o in ELSEWHERE)
+    tries = ''.join(TRIES % {'o': o % net.elsewhere} for o in ELSEWHERE)
     net.pages['/page'] = (200, {'Content-Type': 'text/html'},
                           f"<body><script>{tries} fetch('/api'); alert('M')</script>")
     net.pages['/away'] = [(302, {'Location': o % net.elsewhere + '/redirected'}, '') for o in ELSEWHERE]
@@ -518,6 +521,62 @@ def test_xss_browser_keeps_requests_and_credentials_in_the_origin(browser_net, l
         assert headers['Cookie'] == ('sid=secret-cookie' if logged_in else None), path
 
 
+@pytest.mark.parametrize('opened_by', ['page', 'popup'])
+@pytest.mark.parametrize('protected', [True, False])
+def test_xss_browser_blocks_another_port_of_the_target(browser_net, opened_by, protected):
+    # Cookies have no port, so the browser would send the login cookie to any port
+    # of the target. Only blocking the request keeps it in. With the protection off,
+    # every try must arrive, or the protected case would prove nothing.
+    from contextlib import ExitStack
+    from playwright.sync_api import BrowserType
+    net, other = browser_net, f'http://{TARGET}:{browser_net.elsewhere}'
+    html = {'Content-Type': 'text/html'}
+    tries = TRIES % {'o': other}
+    expected = {'/image', '/fetch', '/beacon', '/popup', '/frame', '/redirected', '/socket'}
+
+    last_try = '/away' if opened_by == 'page' else '/tried'
+
+    def tries_are_over():
+        if protected:
+            return any(path.startswith(last_try) for _, path in net.requests)
+        return expected <= {path for path, _ in net.reached}
+
+    def wait_for_tries():
+        # Keeps the page loading until the tries are over.
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not tries_are_over():
+            time.sleep(0.02)
+        time.sleep(0.5)   # a request that gets out may still be on its way
+        return 200, {}, ''
+
+    net.pages.update({
+        '/page': (200, html, '<body><script>%s alert("M")</script><img src="/wait">' % (
+            tries if opened_by == 'page' else "window.open('/opened');")),
+        '/opened': (200, html, f"<body><script>{tries} fetch('/tried')</script>"),
+        '/away': (302, {'Location': f'{other}/redirected'}, ''),
+        '/wait': wait_for_tries,
+    })
+
+    launch = BrowserType.launch
+    with ExitStack() as patches:
+        if not protected:
+            patches.enter_context(patch('analysis.verifier._keep_to_origin'))
+            patches.enter_context(patch.object(BrowserType, 'launch', lambda self, args: launch(
+                self, args=[a.replace(f'{TARGET}:{net.port}', TARGET) for a in args])))
+        assert _check_xss(net, _logged_in_session())['confidence'] == 'confirmed'
+
+    sent = {path.split('?')[0]: headers for (_, path), headers in zip(net.requests, net.headers)}
+    assert sent['/page']['Cookie'] == 'sid=secret-cookie'
+    assert {'/away', last_try} <= sent.keys()
+    if protected:
+        assert sent['/page']['Authorization'] == 'Bearer secret-token'
+        assert net.reached == []
+    else:
+        arrived = dict(net.reached)
+        assert arrived.keys() == expected
+        assert arrived['/popup']['Cookie'] == 'sid=secret-cookie'
+
+
 @pytest.mark.parametrize('elsewhere', ELSEWHERE)
 def test_xss_browser_does_not_follow_the_page_to_another_origin(browser_net, elsewhere):
     from analysis.verifier import verify_findings
@@ -527,6 +586,15 @@ def test_xss_browser_does_not_follow_the_page_to_another_origin(browser_net, els
     verify_findings([finding], session=_logged_in_session())
     assert finding['confidence'] == 'unverified' and 'ERR_BLOCKED_BY_CLIENT' in finding['verification_note']
     assert browser_net.reached == []
+
+
+def test_xss_browser_leaves_the_finding_unverified_after_a_redirect_to_https(browser_net):
+    from analysis.verifier import verify_findings
+    browser_net.redirect('/page', f'https://{TARGET}/page')
+    finding = {'type': 'reflected_xss', 'verifiable': True, 'verification_target': {
+        'url': f'http://{TARGET}:{browser_net.port}/page', 'params': {'q': 'x'}, 'marker': 'M'}}
+    assert verify_findings([finding], session=_logged_in_session()) == [finding]
+    assert finding['confidence'] == 'unverified' and 'ERR_BLOCKED_BY_CLIENT' in finding['verification_note']
 
 
 def test_xss_browser_stays_logged_in_after_a_redirect_in_the_origin(browser_net):
@@ -554,7 +622,7 @@ def test_xss_browser_credentials_stay_even_if_a_request_gets_out(browser_net):
     with patch.object(BrowserType, 'launch', launch_without_limit):
         _check_xss(browser_net, _logged_in_session())
     assert browser_net.reached
-    for headers in browser_net.reached:
+    for _path, headers in browser_net.reached:
         assert headers['Authorization'] is None and headers['Cookie'] is None
 
 
