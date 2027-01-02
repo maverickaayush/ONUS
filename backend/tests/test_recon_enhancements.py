@@ -21,6 +21,14 @@ SCAN_ID = 'test-recon-enh-v1'
 DOMAIN = 'example.com'
 
 
+@pytest.fixture(autouse=True)
+def _all_names_are_public():
+    # These tests are about the tools' output. Which names reach the tools is
+    # covered in test_network_boundaries.py.
+    with patch('net_guard.filter_public_hosts', side_effect=list):
+        yield
+
+
 def _write_ndjson(path, objs):
     with open(path, 'w') as f:
         f.write('\n'.join(json.dumps(o) for o in objs))

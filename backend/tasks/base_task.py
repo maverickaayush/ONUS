@@ -99,16 +99,20 @@ def mount_retry_adapter(session, total: int = 2, backoff_factor: float = 0.5):
     result). Retries idempotent-safe methods only (GET/HEAD/OPTIONS) with
     backoff - a scanning module doing a one-shot POST login (auth_login.py)
     should not blindly retry that, so this is opt-in per session, not global.
+    Only those statuses are retried, not timeouts or refused connections, and a
+    Retry-After header is ignored: the target must not decide how long a scan
+    waits.
     Returns the same session for chaining.
     """
     from requests.adapters import HTTPAdapter
     from urllib3.util.retry import Retry
 
     retry = Retry(
-        total=total, backoff_factor=backoff_factor,
+        total=total, connect=0, read=False, backoff_factor=backoff_factor,
         status_forcelist=[429, 502, 503, 504],
         allowed_methods=['GET', 'HEAD', 'OPTIONS'],
         raise_on_status=False,
+        respect_retry_after_header=False,
     )
     adapter = HTTPAdapter(max_retries=retry)
     session.mount('http://', adapter)
@@ -140,20 +144,30 @@ def resolve_target_url(domain: str, timeout: int = 10) -> str:
     replaced with wherever the redirect chain lands - only the scheme is
     taken from it - since scanning whatever host a redirect points to,
     rather than the authorized domain, would silently widen scan scope.
+
+    Raises SsrfBlocked if the domain itself no longer resolves to a public
+    address. The callers hand this URL to tools that do their own DNS, so the
+    fallback above must not turn a blocked target into a scannable one. A public
+    target that only redirects into a private range is still returned.
     """
     import requests
     import net_guard
     from urllib.parse import urlsplit
 
+    blocked = False
     for scheme in ('https', 'http'):
         try:
             resp = net_guard.guarded_get(f'{scheme}://{domain}', timeout=timeout)
             final_scheme = urlsplit(resp.url).scheme or scheme
             return f'{final_scheme}://{domain}'
+        except net_guard.SsrfBlocked:
+            blocked = True  # the domain itself, or something it redirected to
         except requests.exceptions.SSLError:
             continue
         except Exception:
             continue
+    if blocked:
+        net_guard.assert_public_host(domain)
     return f'https://{domain}'
 
 

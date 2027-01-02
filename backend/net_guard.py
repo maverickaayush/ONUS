@@ -13,6 +13,10 @@ the one place that turns "a host string" into "a safe connection":
   - guarded_get(url): resolve + validate + PIN the validated IP for the actual
     connection (defeats rebinding), and re-validate every redirect hop. This is
     what the requests-based modules use instead of raw requests.get.
+  - pin_session(session): the same protection for code that holds a Session and
+    calls it directly (analysis/verifier.py).
+  - filter_public_hosts(hosts): the gate for names found DURING a scan (recon's
+    subdomains), which the dispatch-time check of the target never saw.
 
 ponytail: subprocess tools (nmap, whatweb, nuclei, ffuf, testssl...) do their
 own DNS at connect time, so they get the dispatch-time assert_public_host gate,
@@ -30,6 +34,7 @@ HTTPS web. Same approach ssl_tls.py and routers/verify.py already use.
 """
 import ipaddress
 import socket
+from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import urlsplit
 
 import requests
@@ -43,6 +48,9 @@ _EXTRA_BLOCKED = [
     ipaddress.ip_network("100.64.0.0/10"),   # CGNAT (RFC 6598)
     ipaddress.ip_network("192.0.0.0/24"),    # IETF protocol assignments
     ipaddress.ip_network("198.18.0.0/15"),   # benchmarking (RFC 2544)
+    ipaddress.ip_network("fec0::/10"),       # site-local, deprecated (RFC 3879)
+    ipaddress.ip_network("2002::/16"),       # 6to4, can wrap a private IPv4 (RFC 7526).
+                                             # Only newer Pythons call it private.
 ]
 
 _REDIRECT_CODES = {301, 302, 303, 307, 308}
@@ -58,8 +66,11 @@ def _pin_sort_key(ip_str: str):
     return (ipaddress.ip_address(ip_str.split('%')[0]).version, ip_str)
 
 
-class SsrfBlocked(ValueError):
-    """Raised when a host resolves to, or redirects into, a non-public address."""
+class SsrfBlocked(requests.exceptions.RequestException, ValueError):
+    """Raised when a host resolves to, or redirects into, a non-public address.
+
+    A RequestException, so that a module's per-request handler treats one blocked
+    redirect as one failed request instead of losing the rest of its probes."""
 
 
 def _ip_is_disallowed(ip_str: str) -> bool:
@@ -79,15 +90,16 @@ def resolve_public_ips(host: str) -> list[str]:
     Accepts an IP literal too (validated directly). Empty resolution -> raise."""
     try:
         ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None  # not a literal; resolve it below
+    if ip is not None:
         if _ip_is_disallowed(str(ip)):
             raise SsrfBlocked(f"{host} is a non-public address")
         return [str(ip)]
-    except ValueError:
-        pass  # not a literal; resolve it below
 
     try:
         infos = socket.getaddrinfo(host, None)
-    except socket.gaierror as e:
+    except (OSError, UnicodeError) as e:  # UnicodeError: an empty or too long label
         raise SsrfBlocked(f"{host} does not resolve ({e})")
     ips = sorted({info[4][0] for info in infos}, key=_pin_sort_key)
     if not ips:
@@ -102,6 +114,23 @@ def assert_public_host(host: str) -> None:
     """Dispatch-time gate: raise SsrfBlocked unless `host` resolves entirely to
     public addresses. Used by modules whose external tool does its own connect."""
     resolve_public_ips(host)
+
+
+def filter_public_hosts(hosts: list[str], timeout: float = 30) -> list[str]:
+    """The hosts that pass assert_public_host, in order and without duplicates.
+    Lookups run in parallel, and a name without an answer by `timeout` seconds is
+    left out: unknown is not public."""
+    hosts = list(dict.fromkeys(hosts))
+    if not hosts:
+        return []
+    pool = ThreadPoolExecutor(max_workers=min(20, len(hosts)))
+    try:
+        checks = {pool.submit(assert_public_host, h): h for h in hosts}
+        done, _ = wait(checks, timeout=timeout)
+        public = {checks[f] for f in done if f.exception() is None}
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return [h for h in hosts if h in public]
 
 
 class _PinnedPoolAdapter(HTTPAdapter):
@@ -121,8 +150,13 @@ class _PinnedPoolAdapter(HTTPAdapter):
     def send(self, request, **kwargs):
         # Force Host to the hostname: the pool connects to an IP, and urllib3
         # would otherwise emit Host: <ip>, which name-vhosts/CDNs reject.
-        host = urlsplit(request.url).hostname
+        parts = urlsplit(request.url)
+        host = parts.hostname
         if host:
+            if ":" in host:
+                host = f"[{host}]"
+            if parts.port and parts.port != (443 if parts.scheme == "https" else 80):
+                host = f"{host}:{parts.port}"
             request.headers["Host"] = host
         return super().send(request, **kwargs)
 
@@ -162,6 +196,17 @@ class _PinnedPoolAdapter(HTTPAdapter):
         super().close()
 
 
+def pin_session(session: requests.Session) -> requests.Session:
+    """Route everything `session` sends through _PinnedPoolAdapter, and return it.
+    Keeps the retry policy it already had (tasks/base_task.mount_retry_adapter).
+    close() forgets the pinned addresses; the session can be used again after it."""
+    for prefix in ("https://", "http://"):
+        current = session.get_adapter(prefix)
+        if not isinstance(current, _PinnedPoolAdapter):
+            session.mount(prefix, _PinnedPoolAdapter(max_retries=current.max_retries))
+    return session
+
+
 def guarded_request(method: str, url: str, *, session: requests.Session | None = None,
                     follow: bool | None = None, max_redirects: int = _MAX_REDIRECTS,
                     **kwargs) -> requests.Response:
@@ -180,11 +225,7 @@ def guarded_request(method: str, url: str, *, session: requests.Session | None =
     kwargs["allow_redirects"] = follow
 
     own = session is None
-    sess = session or requests.Session()
-    if not isinstance(sess.get_adapter("https://"), _PinnedPoolAdapter):
-        adapter = _PinnedPoolAdapter()
-        sess.mount("https://", adapter)
-        sess.mount("http://", adapter)
+    sess = pin_session(session or requests.Session())
     sess.max_redirects = max_redirects
     try:
         return sess.request(method, url, **kwargs)
@@ -201,7 +242,7 @@ def guarded_get(url: str, **kwargs) -> requests.Response:
 def _demo() -> None:
     """Self-check: run `python -m net_guard`. No network needed for the IP logic."""
     bad = ["127.0.0.1", "10.0.0.5", "169.254.169.254", "192.168.1.1", "::1",
-           "fe80::1", "100.64.0.1", "0.0.0.0", "::ffff:10.0.0.1", "224.0.0.1"]
+           "fe80::1", "fec0::1", "2002:a00:1::", "100.64.0.1", "0.0.0.0", "::ffff:10.0.0.1", "224.0.0.1"]
     good = ["8.8.8.8", "1.1.1.1", "93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"]
     for ip in bad:
         assert _ip_is_disallowed(ip), f"should block {ip}"

@@ -4,7 +4,22 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Security
+- Requests that missed the network guard now go through it: the verification
+  stage (including its headless browser), recon's probes of discovered
+  subdomains, and the login URL given to ZAP.
+- The verification stage's headless browser stays in the origin it checks, and
+  the scan's login headers and cookies are sent only there. Each verification
+  run has its own HTTP session, so scans that overlap cannot affect each other.
+- A target whose DNS turns private after dispatch now fails the module. Its URL
+  is no longer passed on to the external tools.
+- 6to4 and site-local IPv6 addresses are blocked on every Python version. The
+  domain ownership check uses the same rules as scans.
+
 ### Fixed
+- A redirect into a private range counts as one failed request, so a module no
+  longer loses its remaining probes. Requests through the guard keep their
+  retries on 429/502/503/504, and send the port in the `Host` header.
 - Remediation text in the PDF/dashboard could be vague and non-actionable
   for several finding types (e.g. "Review and secure all paths..." with no
   concrete step) - fine for a security specialist, not enough for a

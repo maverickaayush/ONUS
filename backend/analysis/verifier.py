@@ -22,6 +22,10 @@ confidence='unverified' with a verification_note explaining why - it is
 NEVER dropped from the findings list. Silently dropping a finding here would
 reintroduce the exact silent-data-loss bug class ARCHITECTURE.md Section 4.3 warns
 about for the aggregator, just one stage later.
+
+Every re-issued request goes through net_guard, like the one it repeats: the
+target can change its DNS or its redirects between the scan and this stage. A
+blocked request is a failure to reproduce.
 """
 import logging
 import re
@@ -31,8 +35,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
 import urllib3
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 
+import net_guard
 from config import settings
 from tasks.base_task import mount_retry_adapter
 
@@ -97,21 +102,26 @@ _SENSITIVE_FILE_SIGNATURES = {
 # expected value - real network jitter, not a false-positive tolerance.
 _SQLI_TIME_TOLERANCE = 0.5
 
-# Default client for the plain-`requests` verifiers below when no
-# authenticated session was passed in (the common, unauthenticated-scan
-# case). Real gap this closes: a bare `requests` module call has no
-# retry/backoff, so a WAF throttling exactly during the verification
-# re-check would demote an actually-confirmed finding to
-# confidence='unverified' - which reads to the operator as "possible false
-# positive requiring manual review" rather than "transient rate limit", a
-# detection-accuracy regression, not just a resilience one. Deliberately
-# NOT used for verify_reflected_xss/_xss_payload_fires - that function
-# branches on `session is None` to decide whether to set Playwright's
-# extra_http_headers/cookies at all, and swapping in a non-None default
-# session there would silently change the exact request the XSS re-check
-# makes (requests' default headers merged into a Playwright context that
-# otherwise uses its own defaults) even for an unauthenticated scan.
-_DEFAULT_CLIENT = mount_retry_adapter(requests.Session())
+
+def _new_client() -> requests.Session:
+    """A session for the plain-`requests` verifiers below when the scan has no
+    authenticated one (the common case). Real gap this closes: a bare `requests`
+    module call has no retry/backoff, so a WAF throttling exactly during the
+    verification re-check would demote an actually-confirmed finding to
+    confidence='unverified' - which reads to the operator as "possible false
+    positive requiring manual review" rather than "transient rate limit", a
+    detection-accuracy regression, not just a resilience one. Deliberately
+    NOT used for verify_reflected_xss/_xss_payload_fires - that function
+    branches on `session is None` to decide whether to give Playwright any
+    headers/cookies at all, and swapping in a non-None session there would
+    silently change the exact request the XSS re-check makes (requests'
+    default headers merged into a Playwright context that otherwise uses its
+    own defaults) even for an unauthenticated scan.
+
+    One per run, never shared: the production worker runs scans in threads
+    (docker-compose.prod.yml), and a session holds the addresses it pinned and
+    the cookies it was sent."""
+    return mount_retry_adapter(requests.Session())
 
 
 def _demote(finding: dict, note: str) -> dict:
@@ -129,9 +139,9 @@ def _promote(finding: dict, note: str) -> dict:
 def verify_open_redirect(finding: dict, session: Optional[requests.Session] = None) -> dict:
     """Source: owasp.py's test_open_redirect. `session`, when given, carries
     the same authenticated cookies/headers the original detection used
-    (see verify_findings's docstring) - falls back to _DEFAULT_CLIENT
+    (see verify_findings's docstring) - falls back to _new_client()
     (retry/backoff on 429/502/503/504) otherwise."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _new_client())
     vt = finding.get('verification_target') or {}
     url, param, payload = vt.get('url'), vt.get('param'), vt.get('payload')
     if not (url and param and payload):
@@ -149,7 +159,7 @@ def verify_open_redirect(finding: dict, session: Optional[requests.Session] = No
 
 def verify_path_traversal(finding: dict, session: Optional[requests.Session] = None) -> dict:
     """Source: owasp.py's test_path_traversal."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _new_client())
     vt = finding.get('verification_target') or {}
     url, param, payload = vt.get('url'), vt.get('param'), vt.get('payload')
     if not url:
@@ -172,7 +182,7 @@ def verify_path_traversal(finding: dict, session: Optional[requests.Session] = N
 def verify_sensitive_file_exposure(finding: dict, session: Optional[requests.Session] = None) -> dict:
     """Source: enumeration.py's exposed_sensitive_file, keyed off its
     _SENSITIVE_FILES list."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _new_client())
     vt = finding.get('verification_target') or {}
     url, filename = vt.get('url'), vt.get('filename')
     if not (url and filename):
@@ -194,7 +204,7 @@ def verify_directory_listing(finding: dict, session: Optional[requests.Session] 
     """Source: webscan.py's Nikto integration - dispatched off the same
     directory-listing text-match webscan.py uses to set verifiable=True at
     generation time (not a dedicated headers.py autoindex check)."""
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _new_client())
     vt = finding.get('verification_target') or {}
     url = vt.get('url')
     if not url:
@@ -216,7 +226,7 @@ def verify_sqli_time_based(finding: dict, session: Optional[requests.Session] = 
     Implemented so the dispatch table is complete the day a module starts
     emitting this type - unreachable on real scans today.
     """
-    client = session or _DEFAULT_CLIENT
+    client = net_guard.pin_session(session or _new_client())
     vt = finding.get('verification_target') or {}
     url, param, payload = vt.get('url'), vt.get('param'), vt.get('payload')
     expected_delay = vt.get('expected_delay_seconds')
@@ -268,9 +278,57 @@ def _merge_url_params(url: str, params: dict) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(existing), parts.fragment))
 
 
-def _playwright_cookies_from_session(session: requests.Session) -> list:
-    return [{'name': c.name, 'value': c.value, 'domain': c.domain or '', 'path': c.path or '/'}
-            for c in session.cookies]
+def _origin(url: str) -> tuple:
+    """(scheme, host, port), the three parts that make up a web origin."""
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname or '', parts.port or (443 if parts.scheme == 'https' else 80)
+
+
+def _playwright_cookies_from_session(session: requests.Session, origin: tuple) -> list:
+    """The session's cookies that belong to `origin`, for its exact host only.
+    A login on another host can leave cookies that the target must not get."""
+    scheme, host, _port = origin
+
+    def belongs(c):
+        domain = c.domain.lower()
+        same = host == domain.lstrip('.') or (domain.startswith('.') and host.endswith(domain))
+        return same and (scheme == 'https' or not c.secure)
+
+    return [{'name': c.name, 'value': c.value, 'domain': host, 'path': c.path or '/',
+             'secure': scheme == 'https'} for c in session.cookies if belongs(c)]
+
+
+def _split_headers(session: requests.Session) -> tuple:
+    """(ordinary, credentials): the headers every requests session has, and the
+    ones a login added, such as a bearer token."""
+    default = requests.utils.default_headers()
+    ordinary = {k: v for k, v in session.headers.items() if default.get(k) == v}
+    return ordinary, {k: v for k, v in session.headers.items() if k not in ordinary}
+
+
+def _keep_to_origin(page, origin: tuple, credentials: dict) -> None:
+    """Let `page` request only `origin`, and add `credentials` to those requests.
+
+    Uses Chromium's Fetch domain and not Playwright's page.route(), which is not
+    called for the later hops of a redirect and would send its headers along."""
+    cdp = page.context.new_cdp_session(page)
+    replaced = {name.lower() for name in credentials}
+
+    def on_request(event):
+        request, answer = event['request'], {'requestId': event['requestId']}
+        try:
+            if _origin(request['url']) != origin:
+                cdp.send('Fetch.failRequest', {**answer, 'errorReason': 'BlockedByClient'})
+                return
+            if credentials:
+                headers = {k: v for k, v in request['headers'].items() if k.lower() not in replaced}
+                answer['headers'] = [{'name': k, 'value': v} for k, v in {**headers, **credentials}.items()]
+            cdp.send('Fetch.continueRequest', answer)
+        except PlaywrightError as e:  # the page went away while this request was paused
+            logger.debug("XSS re-check: request no longer there: %s", e)
+
+    cdp.on('Fetch.requestPaused', on_request)
+    cdp.send('Fetch.enable', {'patterns': [{'urlPattern': '*'}]})
 
 
 def _xss_payload_fires(url: str, params: dict, marker: str,
@@ -289,7 +347,10 @@ def _xss_payload_fires(url: str, params: dict, marker: str,
     (including a JSON-auth bearer token) the original detection used - real
     bug found live: without this, an authenticated finding's replay always
     hits an unauthenticated response (e.g. a login redirect) and can never
-    confirm, regardless of whether the finding is real."""
+    confirm, regardless of whether the finding is real.
+
+    The page belongs to the target, so it is not trusted: only the origin of
+    `url` can be reached, and only requests to it carry the credentials."""
     fired = {'v': False}
 
     def _on_dialog(dialog):
@@ -298,15 +359,29 @@ def _xss_payload_fires(url: str, params: dict, marker: str,
 
     full_url = _merge_url_params(url, params)
 
+    # Chromium does its own DNS and follows redirects, so pin it from outside:
+    # the target's name and port lead to its validated address, and no other
+    # name, port or address leads anywhere. This holds for the whole browser,
+    # popups and workers included; _keep_to_origin() below covers the page. The
+    # payload runs inline in the target's own page, so it needs nothing else.
+    origin = _origin(full_url)
+    _scheme, host, port = origin
+    ip = net_guard.resolve_public_ips(host)[0]
+    name, address = (f'[{h}]' if ':' in h else h for h in (host, ip))
+    resolver_rules = f'--host-resolver-rules=MAP {name}:{port} {address}, MAP * ~NOTFOUND'
+
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=['--no-sandbox', '--disable-gpu'])
+        browser = p.chromium.launch(args=['--no-sandbox', '--disable-gpu', resolver_rules])
         try:
+            credentials = {}
             if session is not None:
-                context = browser.new_context(extra_http_headers=dict(session.headers))
-                context.add_cookies(_playwright_cookies_from_session(session))
-                page = context.new_page()
+                ordinary, credentials = _split_headers(session)
+                context = browser.new_context(extra_http_headers=ordinary)
+                context.add_cookies(_playwright_cookies_from_session(session, origin))
             else:
-                page = browser.new_page()
+                context = browser.new_context()
+            page = context.new_page()
+            _keep_to_origin(page, origin, credentials)
             page.on('dialog', _on_dialog)
             page.goto(full_url, timeout=_XSS_NAV_TIMEOUT_MS)
             page.wait_for_timeout(_XSS_POST_LOAD_WAIT_MS)
@@ -372,16 +447,24 @@ def verify_findings(findings: List[dict], enabled: bool = True,
     confidence='confirmed' before this, since the replay had no session and
     almost always hit a login redirect instead of reproducing the finding).
     None for an unauthenticated scan - unchanged behavior from before: still
-    passed through as-is to every verifier (verify_reflected_xss's Playwright
-    context deliberately branches on `session is None` to decide whether to
-    set extra_http_headers/cookies at all, so this function must not paper
-    over that with a non-None placeholder session here). The plain-`requests`
-    verifiers instead get their own retry/backoff via _DEFAULT_CLIENT below,
-    which only kicks in when `session` is None *inside* those functions.
+    passed through as-is to verify_reflected_xss (it deliberately branches on
+    `session is None` to decide whether to set headers/cookies at all, so this
+    function must not paper over that with a non-None placeholder session
+    here). The plain-`requests` verifiers instead share one _new_client() for
+    this run, closed at the end of it.
     """
     if not enabled:
         return findings
 
+    if session is not None:
+        return _verify_each(findings, session, session)
+    with _new_client() as client:
+        return _verify_each(findings, None, client)
+
+
+def _verify_each(findings: List[dict], session: Optional[requests.Session],
+                 client: requests.Session) -> List[dict]:
+    """`session` is the scan's own, or None; `client` is what plain requests use."""
     start = time.monotonic()
     budget_exceeded = False
 
@@ -401,7 +484,7 @@ def verify_findings(findings: List[dict], enabled: bool = True,
         if verifier is None:
             continue
         try:
-            verifier(f, session=session)
+            verifier(f, session=session if verifier is verify_reflected_xss else client)
         except Exception as e:
             logger.exception("verifier for type=%s raised unexpectedly", f.get('type'))
             _demote(f, f'Verification failed with an internal error: {e}')

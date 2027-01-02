@@ -153,8 +153,9 @@ def test_follow_inferred_from_allow_redirects():
 def test_base_task_resolve_target_is_guarded():
     from tasks.base_task import resolve_target_url
     with patch("net_guard.resolve_public_ips", side_effect=SsrfBlocked("blocked")):
-        # swallows SsrfBlocked per scheme, falls back to https://<domain>
-        assert resolve_target_url("private.example") == "https://private.example"
+        # no https://<domain> fallback: callers hand that to tools with their own DNS
+        with pytest.raises(SsrfBlocked):
+            resolve_target_url("private.example")
 
 
 def test_owasp_open_redirect_is_guarded():

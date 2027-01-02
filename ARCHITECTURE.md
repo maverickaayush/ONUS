@@ -451,7 +451,24 @@ Key facts, easy to accidentally regress:
 
 - **Authorization** - every scan requires `authorized: true`; every
   authorization is logged with a timestamp.
-- **Network isolation** - rejects RFC 1918 private ranges and `localhost`.
+- **Network isolation** - rejects RFC 1918 private ranges and `localhost`, and
+  any name that resolves to a non-public address. `backend/net_guard.py` has
+  the rules, and every request to a target goes through it:
+  - Dispatch checks the target before a module starts.
+  - Python code uses `guarded_request()` or `pin_session()`. They connect to
+    the checked address and check every redirect. The verifier opens its own
+    session for each run, because the production worker runs scans in threads.
+  - The verifier's headless browser can reach only the origin (scheme, host and
+    port) of the URL it checks. The scan's login goes only to that origin.
+    If the target redirects from HTTP to HTTPS during the check, that is another
+    origin, so the finding stays in the report as `unverified`.
+  - Names found during a scan go through `filter_public_hosts()`, and ZAP's
+    login URL through `assert_public_host()`, before a tool gets them.
+  - Limit: external tools do their own DNS and some follow redirects by
+    themselves, so a change after the check is not caught there.
+
+  `backend/tests/test_network_boundaries.py` is the regression matrix. Add a
+  case there when a module starts sending requests in a new way.
 - **Non-destructive testing** - active tests use read-only payloads only.
   No writes, no data modification, no DoS payloads, ever.
 - **Proof-of-concept only** - the tool confirms a vulnerability *exists*

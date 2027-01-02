@@ -7,13 +7,14 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Tuple
-from urllib.parse import urljoin, quote
+from urllib.parse import urljoin, quote, urlsplit
 
 import psutil
 import requests
 from celery.exceptions import SoftTimeLimitExceeded
 from zapv2 import ZAPv2
 
+import net_guard
 from config import settings
 from tasks.base_task import (
     BaseTask, normalize_finding, update_module_status,
@@ -412,6 +413,9 @@ def _run_zap(scan_id: str, domain: str, target_url: str, auth: Optional[dict] = 
                                "(continuing unauthenticated): %s", scan_id, e)
         elif auth:
             try:
+                # ZAP logs in by itself, and login_url can name another host
+                # than the target that dispatch checked.
+                net_guard.assert_public_host(urlsplit(auth['login_url']).hostname or '')
                 ctx_name = f'ctx-{scan_id}'
                 context_id = zap.context.new_context(ctx_name)
                 zap.context.include_in_context(ctx_name, re.escape(target_url) + '.*')

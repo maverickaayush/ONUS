@@ -82,7 +82,7 @@ class TestSSRFResolution:
 
     def _assert_rejected(self, ip):
         from routers import verify
-        with patch("routers.verify.socket.getaddrinfo", return_value=self._mock_getaddrinfo(ip)):
+        with patch("socket.getaddrinfo", return_value=self._mock_getaddrinfo(ip)):
             try:
                 verify._validate_resolved_host("evil.example")
                 raise AssertionError(f"{ip} should have been rejected")
@@ -109,14 +109,14 @@ class TestSSRFResolution:
 
     def test_public_ip_allowed(self):
         from routers import verify
-        with patch("routers.verify.socket.getaddrinfo", return_value=self._mock_getaddrinfo("93.184.216.34")):
+        with patch("socket.getaddrinfo", return_value=self._mock_getaddrinfo("93.184.216.34")):
             assert verify._validate_resolved_host("example.com") == "93.184.216.34"
 
     def test_any_bad_address_rejects_even_if_one_public(self):
         # split-horizon: a public + an internal address must still be rejected.
         from routers import verify
         infos = [(2, 1, 6, "", ("93.184.216.34", 0)), (2, 1, 6, "", ("127.0.0.1", 0))]
-        with patch("routers.verify.socket.getaddrinfo", return_value=infos):
+        with patch("socket.getaddrinfo", return_value=infos):
             try:
                 verify._validate_resolved_host("mixed.example")
                 raise AssertionError("mixed public/internal must be rejected")
