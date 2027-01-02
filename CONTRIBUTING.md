@@ -40,6 +40,8 @@ cd frontend && npm ci && npm run dev   # http://localhost:3002 (Docker uses :300
 
 > **`.env` path note:** `backend/config.py` reads `.env` from the current working directory. Exporting root `.env` (`set -a && source .env && set +a`) before `alembic`, `uvicorn`, and `celery` keeps migrations, the API, and the worker on the same configuration instead of reading `backend/.env` when run from `backend/`.
 
+> **Worker dependency note:** `celery==5.3.6` can resolve `kombu==5.7.0`, which fails against the pinned `redis==5.0.4` with a `VersionMismatch` error. The native smoke test required a compatible Kombu version (`kombu<5.5`, specifically `kombu==5.4.2`) in the scratch venv to start the worker; see the [deployment guide's worker dependency note](docs/deployment-modes.md#before-you-start-the-worker-on-this-commit) for details.
+
 See [`docs/QUICK_REF.md`](docs/QUICK_REF.md) for the full run commands and native troubleshooting notes.
 
 ## Tests

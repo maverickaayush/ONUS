@@ -66,6 +66,8 @@ cd backend
 celery -A tasks.celery_app worker --loglevel=info -c 5
 ```
 
+> **Worker dependency note:** `celery==5.3.6` can resolve `kombu==5.7.0`, which fails against the pinned `redis==5.0.4` with a `VersionMismatch` error. The native smoke test required a compatible Kombu version (`kombu<5.5`, specifically `kombu==5.4.2`) in the scratch venv to start the worker; see the [deployment guide's worker dependency note](deployment-modes.md#before-you-start-the-worker-on-this-commit) for details.
+
 ### Native dev — frontend
 ```bash
 cd frontend
