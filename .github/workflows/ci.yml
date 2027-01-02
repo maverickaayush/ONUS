@@ -90,6 +90,13 @@ jobs:
           pip install -r backend/requirements.txt
           pip install -r backend/requirements-dev.txt
 
+      - name: Run accuracy fixtures offline
+        working-directory: backend
+        # Keep this isolated to the fixture baseline; other backend tests need Redis.
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- \
+            "$(command -v python3)" -m tests.run_offline_fixtures
+
       - name: Run backend test suite
         working-directory: backend
         env:
