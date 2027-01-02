@@ -85,12 +85,13 @@ class TestAmass:
 
         assert envelope['status'] == 'partial'
         assert 'amass unavailable' in envelope['error']
+        assert '-json' in envelope['error']
+        assert '\n' not in envelope['error']
+        assert f'/tmp/amass_{SCAN_ID}' not in envelope['error']
+        assert len(envelope['findings']) == 2
         tools = {f['tool'] for f in envelope['findings']}
-        assert {'nmap', 'subfinder', 'amass'} <= tools
-        note = next(f for f in envelope['findings'] if f['type'] == 'coverage_unavailable')
-        assert note['tool'] == 'amass'
-        assert note['severity'] == 'Info'
-        assert '-json' in note['evidence']
+        assert tools == {'nmap', 'subfinder'}
+        assert all(f['type'] != 'coverage_unavailable' for f in envelope['findings'])
 
 
 class TestHttpx:

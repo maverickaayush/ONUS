@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -307,6 +308,13 @@ def _run_subfinder(scan_id: str, domain: str) -> List[dict]:
 # Amass -> httpx -> Naabu (chained: deep subdomains -> liveness -> ports)
 # ---------------------------------------------------------------------------
 
+def _sanitize_amass_reason(raw: str) -> str:
+    """Keep Amass failure reason concise and free of paths or line breaks."""
+    cleaned = " ".join(str(raw).replace("\r", " ").replace("\n", " ").split())
+    cleaned = re.sub(r"/tmp/amass_[^\s]+", "<temp>", cleaned)
+    return cleaned[:160].strip()
+
+
 def _run_amass_with_status(scan_id: str, domain: str) -> tuple[List[str], str | None]:
     """
     Deep passive subdomain enumeration (CT logs, Wayback, passive DNS).
@@ -329,7 +337,7 @@ def _run_amass_with_status(scan_id: str, domain: str) -> tuple[List[str], str | 
             raw_err = (getattr(result, 'stderr', b'') or getattr(result, 'stdout', b'') or b'')
             if isinstance(raw_err, bytes):
                 raw_err = raw_err.decode(errors='ignore')
-            snippet = ' '.join(str(raw_err).strip().splitlines()[:2])[:200]
+            snippet = _sanitize_amass_reason(raw_err)
             unavailable_reason = (
                 f'amass exited with status {returncode}: {snippet}'
                 if snippet
@@ -756,14 +764,6 @@ def scan_recon(scan_id: str, domain: str, auth: dict = None) -> dict:
         subfinder_subs = {f['evidence'] for f in subfinder_findings}
 
         amass_subs, amass_error = _run_amass_with_status(scan_id, domain)
-        if amass_error:
-            findings.append(normalize_finding(
-                module=MODULE, tool='amass', type_='coverage_unavailable',
-                title='Amass subdomain source unavailable',
-                evidence=amass_error,
-                severity='Info', target=domain,
-                confidence='confirmed',
-            ))
         combined_subs = sorted(subfinder_subs | set(amass_subs))
 
         live_hosts = _run_httpx(scan_id, domain, combined_subs)
@@ -782,7 +782,7 @@ def scan_recon(scan_id: str, domain: str, auth: dict = None) -> dict:
             'whois':     get_tool_version('whois', '--version'),
         }
         status = 'partial' if amass_error else 'success'
-        error = f'amass unavailable: {amass_error}' if amass_error else None
+        error = f'amass unavailable: {_sanitize_amass_reason(amass_error)}' if amass_error else None
         return build_module_result(MODULE, findings, tool_versions, status=status,
                                     error=error,
                                     duration_seconds=time.monotonic() - start)
