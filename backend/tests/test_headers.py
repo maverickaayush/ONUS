@@ -1,9 +1,9 @@
 """
 Step 5 (headers) verification tests.
 
-Targets:
-  - example.com  - minimal headers, expect several missing
-  - github.com   - well-configured, expect few or none
+Controlled synthetic targets (no live DNS or HTTP calls):
+  - missing-headers.test  - empty headers, expect missing security headers
+  - secure-headers.test   - well-configured headers, expect summary only
 
 Run with:
     cd backend && python3 -m pytest tests/test_headers.py -v
@@ -277,61 +277,192 @@ class TestHeadersModuleStatus:
         assert result['findings'] == []
 
 
-class TestHeadersLive:
+class TestHeadersControlledResponses:
     """
-    Live tests against real targets - no mocks.
-    example.com has minimal headers; github.com is well-configured.
+    Deterministic replacement for live target tests using synthetic HTTP
+    responses at the net_guard.guarded_get boundary with outbound networking
+    blocked.
     """
 
-    def test_example_com_has_missing_headers(self):
-        """example.com must have at least some missing security headers."""
+    @pytest.fixture(autouse=True)
+    def _block_network(self):
+        import socket
+        import net_guard
+        import requests as _rq
+
+        def _deny(label):
+            def _raise(*_args, **_kwargs):
+                raise AssertionError(
+                    f"Real network/unmocked boundary call blocked: {label}"
+                )
+            return _raise
+
+        with patch.object(socket, 'getaddrinfo', _deny('socket.getaddrinfo')), \
+             patch.object(socket, 'create_connection', _deny('socket.create_connection')), \
+             patch.object(socket.socket, 'connect', _deny('socket.socket.connect')), \
+             patch.object(_rq, 'get', _deny('requests.get')), \
+             patch.object(_rq.Session, 'request', _deny('requests.Session.request')), \
+             patch.object(net_guard, 'guarded_get', _deny('net_guard.guarded_get')), \
+             patch.object(net_guard, 'assert_public_host', _deny('net_guard.assert_public_host')):
+            yield
+
+    def test_missing_headers_response_reports_expected_findings(self):
+        """Missing security headers must produce schema-valid findings and severities."""
         from tasks.headers import _run_headers
-        findings = _run_headers(SCAN_ID, 'example.com')
+
+        domain = 'missing-headers.test'
+        expected_url = f'https://{domain}'
+        resp = _mock_resp({}, url=expected_url)
+
+        with patch('tasks.headers.net_guard.guarded_get', return_value=resp) as mock_get:
+            findings = _run_headers(SCAN_ID, domain)
+
+        mock_get.assert_called_once()
+        assert mock_get.call_args.args == (expected_url,)
 
         assert isinstance(findings, list)
         assert len(findings) > 0
         for f in findings:
-            assert REQUIRED_FIELDS <= set(f.keys()), \
-                f"Missing keys in: {f.get('title')}"
+            missing = REQUIRED_FIELDS - set(f.keys())
+            assert not missing, f"Missing {missing} in: {f.get('title')}"
             assert f['found_by'] == [MODULE]
+            assert f['severity'] in VALID_SEVERITIES
+            assert f['target'] == domain
 
-        security_issues = [f for f in findings
-                           if f['severity'] in ('High', 'Medium', 'Low')]
-        assert security_issues, \
-            "example.com should have at least some security header findings"
+        by_type = {f['type']: f for f in findings}
+        assert 'target_unreachable' not in by_type
 
-    def test_github_com_well_configured(self):
-        """github.com should have few or no High/Critical findings."""
+        expected_severities = {
+            'missing_hsts': 'High',
+            'missing_csp': 'Medium',
+            'missing_clickjacking_protection': 'Medium',
+            'missing_x_content_type_options': 'Low',
+            'missing_referrer_policy': 'Low',
+            'missing_permissions_policy': 'Low',
+        }
+        for finding_type, expected_severity in expected_severities.items():
+            assert finding_type in by_type, f"Expected finding {finding_type!r} not returned"
+            assert by_type[finding_type]['severity'] == expected_severity, (
+                f"Expected {finding_type} severity {expected_severity}, "
+                f"got {by_type[finding_type]['severity']}"
+            )
+
+    def test_well_configured_headers_response_reports_summary_only(self):
+        """Well-configured headers must produce no High/Critical or missing-header findings."""
         from tasks.headers import _run_headers
-        findings = _run_headers(SCAN_ID, 'github.com')
+
+        domain = 'secure-headers.test'
+        expected_url = f'https://{domain}'
+        configured_headers = {
+            'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+            'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'",
+            'X-Frame-Options': 'DENY',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'strict-origin-when-cross-origin',
+            'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+        }
+        resp = _mock_resp(configured_headers, url=expected_url)
+
+        with patch('tasks.headers.net_guard.guarded_get', return_value=resp) as mock_get:
+            findings = _run_headers(SCAN_ID, domain)
+
+        mock_get.assert_called_once()
+        assert mock_get.call_args.args == (expected_url,)
 
         assert isinstance(findings, list)
+        assert len(findings) > 0
         for f in findings:
-            assert REQUIRED_FIELDS <= set(f.keys())
+            missing = REQUIRED_FIELDS - set(f.keys())
+            assert not missing, f"Missing {missing} in: {f.get('title')}"
             assert f['found_by'] == [MODULE]
+            assert f['severity'] in VALID_SEVERITIES
+            assert f['target'] == domain
 
-        critical_high = [f for f in findings
-                         if f['severity'] in ('Critical', 'High')]
-        assert len(critical_high) == 0, \
-            f"github.com should have no Critical/High findings, got: " \
+        types = {f['type'] for f in findings}
+        assert 'target_unreachable' not in types
+
+        critical_high = [f for f in findings if f['severity'] in ('Critical', 'High')]
+        assert critical_high == [], (
+            f"Well-configured target should have no Critical/High findings, got: "
             f"{[f['title'] for f in critical_high]}"
+        )
 
-    def test_run_headers_task_returns_list_with_found_by(self):
-        """Full task run must return list of dicts with found_by and complete status."""
+        disallowed_types = {
+            'missing_hsts',
+            'weak_hsts_max_age',
+            'hsts_missing_includesubdomains',
+            'missing_csp',
+            'csp_unsafe_inline',
+            'csp_unsafe_eval',
+            'missing_clickjacking_protection',
+            'missing_x_content_type_options',
+            'missing_referrer_policy',
+            'missing_permissions_policy',
+        }
+        unexpected = types & disallowed_types
+        assert not unexpected, f"Unexpected findings for configured headers: {sorted(unexpected)}"
+
+        summaries = [f for f in findings if f['type'] == 'headers_present_summary']
+        assert len(summaries) == 1, (
+            f"Expected exactly one headers_present_summary finding, got {len(summaries)}"
+        )
+        assert summaries[0]['severity'] == 'Informational'
+
+        summary_data = json.loads(summaries[0]['evidence'])
+        for header_name, header_value in configured_headers.items():
+            key = header_name.lower()
+            assert key in summary_data, f"Summary missing configured header {key!r}"
+            assert summary_data[key] == header_value
+
+    def test_run_headers_task_returns_envelope_with_found_by(self):
+        """Full task run executes scan_headers in-process with running -> complete status."""
+        from tasks.headers import run_headers, scan_headers
+
+        domain = 'missing-headers.test'
+        expected_url = f'https://{domain}'
         status_calls = []
+        resp = _mock_resp({}, url=expected_url)
 
-        def record(sid, mod, status): status_calls.append(status)
+        def record(sid, mod, status):
+            status_calls.append((sid, mod, status))
 
-        with patch('tasks.headers.update_module_status', side_effect=record):
-            from tasks.headers import run_headers
-            result = run_headers.run(SCAN_ID, 'example.com')
+        def run_in_process(module, scan_id, target):
+            assert module == MODULE
+            return scan_headers(scan_id, target)
+
+        with patch('tasks.headers.update_module_status', side_effect=record), \
+             patch('tasks.dispatch.dispatch_scan', side_effect=run_in_process) as mock_dispatch, \
+             patch('tasks.headers.net_guard.guarded_get', return_value=resp) as mock_get:
+            result = run_headers.run(SCAN_ID, domain)
+
+        mock_dispatch.assert_called_once_with(MODULE, SCAN_ID, domain)
+        mock_get.assert_called_once()
+        assert mock_get.call_args.args == (expected_url,)
+
+        assert status_calls == [
+            (SCAN_ID, MODULE, 'running'),
+            (SCAN_ID, MODULE, 'complete'),
+        ]
 
         assert isinstance(result, dict)
+        assert result['module'] == MODULE
         assert result['status'] == 'success'
-        assert status_calls[-1] == 'complete'
+        assert result['error'] is None
+        assert result['finding_count'] == len(result['findings'])
+        assert len(result['findings']) > 0
+
         for f in result['findings']:
-            assert f.get('found_by') == [MODULE], \
+            missing = REQUIRED_FIELDS - set(f.keys())
+            assert not missing, f"Missing {missing} in: {f.get('title')}"
+            assert f.get('found_by') == [MODULE], (
                 f"found_by missing or wrong in: {f.get('title')}"
+            )
+            assert f['severity'] in VALID_SEVERITIES
+            assert f['target'] == domain
+
+        types = {f['type'] for f in result['findings']}
+        assert 'target_unreachable' not in types
+        assert {'missing_hsts', 'missing_csp', 'missing_clickjacking_protection'} <= types
 
 
 if __name__ == '__main__':
