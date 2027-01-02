@@ -145,5 +145,111 @@ class TestAggregateEndToEnd:
         assert replay['findings'][0]['found_by'] == result['findings'][0]['found_by']
 
 
+class TestMalformedModuleResults:
+
+    def test_null_findings_and_invalid_tool_versions_preserve_valid_findings(self):
+        valid_finding = {
+            'module': 'headers', 'tool': 'requests', 'type': 'missing_hsts',
+            'title': 'Missing HSTS', 'evidence': 'HSTS missing',
+            'severity': 'Low', 'target': 'example.com', 'found_by': ['headers'],
+        }
+        other_valid = dict(
+            valid_finding,
+            module='ssl_tls', type='tls10_enabled', evidence='TLS 1.0',
+            found_by=['ssl_tls'],
+        )
+        valid_env = {
+            'module': 'headers', 'status': 'success', 'findings': [valid_finding],
+            'tool_versions': {'requests': '2.32'}, 'finding_count': 1,
+            'duration_seconds': 0.4, 'error': None,
+        }
+        null_findings_env = {
+            'module': 'recon', 'status': 'success', 'findings': None,
+            'tool_versions': {}, 'duration_seconds': 0.2, 'error': None,
+        }
+        bad_versions_env = {
+            'module': 'ssl_tls', 'status': 'success', 'findings': [other_valid],
+            'tool_versions': ['not-a-dict'], 'finding_count': 1,
+            'duration_seconds': 0.3, 'error': None,
+        }
+        bad_version_val_env = {
+            'module': 'nuclei', 'status': 'success', 'findings': [],
+            'tool_versions': {'nuclei': 123, 'goodtool': '1.0'},
+            'finding_count': 0, 'duration_seconds': 0.1, 'error': None,
+        }
+        legacy_list = [dict(
+            valid_finding, module='owasp', type='xss', evidence='reflected',
+            found_by=['owasp'],
+        )]
+
+        result = aggregate([
+            valid_env, null_findings_env, bad_versions_env,
+            bad_version_val_env, legacy_list, 'not-an-envelope',
+        ])
+
+        # Valid findings from valid, bad-version, and legacy results all survive.
+        assert result['total'] == 3
+        assert result['scan_metadata']['tool_versions'] == {
+            'requests': '2.32',
+            'goodtool': '1.0',
+        }
+
+        by_mod = {m['module']: m for m in result['module_execution']}
+        assert by_mod['headers']['status'] == 'success'
+        assert by_mod['headers']['error'] is None
+        assert by_mod['recon']['status'] == 'failed'
+        assert 'NoneType' in by_mod['recon']['error']
+        assert by_mod['ssl_tls']['status'] == 'failed'
+        assert 'tool_versions' in by_mod['ssl_tls']['error']
+        assert by_mod['nuclei']['status'] == 'failed'
+        assert 'tool_versions' in by_mod['nuclei']['error']
+        assert by_mod['unknown']['status'] == 'failed'
+
+    def test_non_finite_duration_seconds_records_error_and_keeps_valid_findings(self):
+        import math
+
+        valid_finding = {
+            'module': 'headers', 'tool': 'requests', 'type': 'missing_hsts',
+            'title': 'Missing HSTS', 'evidence': 'HSTS missing',
+            'severity': 'Low', 'target': 'example.com', 'found_by': ['headers'],
+        }
+        nan_env = {
+            'module': 'recon', 'status': 'success', 'findings': [valid_finding],
+            'tool_versions': {}, 'finding_count': 1,
+            'duration_seconds': float('nan'), 'error': None,
+        }
+        inf_env = {
+            'module': 'webscan', 'status': 'success', 'findings': [],
+            'tool_versions': {}, 'finding_count': 0,
+            'duration_seconds': float('inf'), 'error': None,
+        }
+        neg_inf_env = {
+            'module': 'nuclei', 'status': 'success', 'findings': [],
+            'tool_versions': {}, 'finding_count': 0,
+            'duration_seconds': float('-inf'), 'error': None,
+        }
+        valid_sibling = {
+            'module': 'owasp', 'status': 'success',
+            'findings': [dict(
+                valid_finding, module='owasp', type='xss', evidence='reflected',
+                found_by=['owasp'],
+            )],
+            'tool_versions': {}, 'finding_count': 1,
+            'duration_seconds': 1.25, 'error': None,
+        }
+
+        result = aggregate([nan_env, inf_env, neg_inf_env, valid_sibling])
+        assert result['total'] == 2
+
+        by_mod = {m['module']: m for m in result['module_execution']}
+        for mod_name in ('recon', 'webscan', 'nuclei'):
+            assert by_mod[mod_name]['status'] == 'failed'
+            assert 'duration_seconds' in by_mod[mod_name]['error']
+            assert math.isfinite(by_mod[mod_name]['duration_seconds'])
+            assert by_mod[mod_name]['duration_seconds'] == 0.0
+        assert by_mod['owasp']['status'] == 'success'
+        assert by_mod['owasp']['duration_seconds'] == 1.25
+
+
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])

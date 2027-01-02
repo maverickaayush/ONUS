@@ -1,4 +1,5 @@
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
@@ -175,16 +176,73 @@ def aggregate(module_results: List[dict]) -> dict:
 
     for result in module_results:
         if isinstance(result, dict) and 'findings' in result:
-            module_findings = result.get('findings', [])
-            if isinstance(module_findings, list):
-                flat.extend(f for f in module_findings if isinstance(f, dict))
-            tool_versions.update(result.get('tool_versions') or {})
+            errors: List[str] = []
+            raw_findings = result.get('findings')
+            if isinstance(raw_findings, list):
+                valid_findings = [f for f in raw_findings if isinstance(f, dict)]
+                flat.extend(valid_findings)
+                finding_count = len(valid_findings)
+                if len(valid_findings) != len(raw_findings):
+                    errors.append("malformed findings entries ignored")
+            else:
+                finding_count = 0
+                errors.append(
+                    f"malformed findings field: expected list, got {type(raw_findings).__name__}"
+                )
+
+            raw_versions = result.get('tool_versions')
+            if raw_versions is None:
+                pass
+            elif isinstance(raw_versions, dict):
+                for tool, version in raw_versions.items():
+                    if isinstance(tool, str) and isinstance(version, str):
+                        tool_versions[tool] = version
+                    else:
+                        errors.append(
+                            f"invalid tool_versions entry for {tool!r}: expected str->str"
+                        )
+            else:
+                errors.append(
+                    f"malformed tool_versions field: expected dict, got {type(raw_versions).__name__}"
+                )
+
+            raw_count = result.get('finding_count')
+            reported_count = (
+                raw_count
+                if isinstance(raw_count, int) and not isinstance(raw_count, bool) and not errors
+                else finding_count
+            )
+
+            raw_duration = result.get('duration_seconds', 0.0)
+            if (
+                isinstance(raw_duration, (int, float))
+                and not isinstance(raw_duration, bool)
+                and math.isfinite(raw_duration)
+            ):
+                duration = raw_duration
+            else:
+                duration = 0.0
+                errors.append(
+                    f"malformed duration_seconds field: expected finite number, got {raw_duration!r}"
+                )
+
+            status = result.get('status', 'success')
+            error = result.get('error')
+            if errors:
+                logger.warning(
+                    "aggregator: malformed envelope for module %r: %s",
+                    result.get('module', 'unknown'),
+                    "; ".join(errors),
+                )
+                status = 'failed' if status in (None, 'success') else status
+                error = f"{error}; {'; '.join(errors)}" if error else "; ".join(errors)
+
             module_execution.append({
                 'module': result.get('module', 'unknown'),
-                'status': result.get('status', 'success'),
-                'finding_count': result.get('finding_count', len(module_findings)),
-                'duration_seconds': result.get('duration_seconds', 0.0),
-                'error': result.get('error'),
+                'status': status,
+                'finding_count': reported_count,
+                'duration_seconds': duration,
+                'error': error,
             })
         elif isinstance(result, list):
             # Defensive fallback for a module not yet updated to the new
@@ -193,6 +251,21 @@ def aggregate(module_results: List[dict]) -> dict:
             logger.warning("aggregator: module result is a bare list, not the "
                             "build_module_result() envelope - update that module")
             flat.extend(f for f in result if isinstance(f, dict))
+        else:
+            logger.warning(
+                "aggregator: ignoring malformed module result of type %s",
+                type(result).__name__,
+            )
+            module_execution.append({
+                'module': result.get('module', 'unknown') if isinstance(result, dict) else 'unknown',
+                'status': 'failed',
+                'finding_count': 0,
+                'duration_seconds': 0.0,
+                'error': (
+                    "malformed module result: expected envelope dict or legacy list, "
+                    f"got {type(result).__name__}"
+                ),
+            })
 
     logger.info("aggregator: %d raw findings from %d modules",
                 len(flat), len(module_results))
