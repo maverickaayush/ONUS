@@ -98,6 +98,12 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
   const [loadState, setLoadState] = useState<ReportLoadState>('loading')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
+  const [pdfDownloading, setPdfDownloading] = useState(false)
+  const [pdfDownloadMessage, setPdfDownloadMessage] = useState<string | null>(null)
+  const [pdfDownloadFailed, setPdfDownloadFailed] = useState(false)
+  const pdfDownloadInFlightRef = useRef(false)
+  const pdfDownloadJobIdRef = useRef<string | null>(null)
+  const currentReportJobIdRef = useRef(jobId)
   const requestIdRef = useRef(0)
   const domainRequestIdRef = useRef(0)
   const domainRequestActiveRef = useRef(false)
@@ -270,8 +276,16 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
   }
 
   useEffect(() => {
+    // Track the report currently represented by this component instance so an
+    // in-flight download from a previous report can be ignored after a switch.
+    currentReportJobIdRef.current = jobId
     // Domain labeling is fetched only when the report changes, not on retry.
     // Reset report-specific table controls when switching reports.
+    setPdfDownloadMessage(null)
+    setPdfDownloadFailed(false)
+    setPdfDownloading(false)
+    pdfDownloadInFlightRef.current = false
+    pdfDownloadJobIdRef.current = null
     setSevFilter('All')
     setHostFilter(null)
     setSearch('')
@@ -331,6 +345,96 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
     })
   }, [data, sevFilter, search, sortKey, sortDir, hostFilter])
 
+  async function downloadPdf() {
+    // Duplicate clicks for any report are ignored while a download is active.
+    if (pdfDownloadInFlightRef.current) return
+    pdfDownloadInFlightRef.current = true
+    pdfDownloadJobIdRef.current = jobId
+    const downloadJobId = jobId
+    const isActiveDownload = () =>
+      pdfDownloadJobIdRef.current === downloadJobId &&
+      currentReportJobIdRef.current === downloadJobId
+
+    setPdfDownloading(true)
+    setPdfDownloadMessage(null)
+    setPdfDownloadFailed(false)
+
+    try {
+      const res = await fetch(reportPdfUrl(jobId), { credentials: 'include' })
+      if (!isActiveDownload()) return
+
+      if (res.ok) {
+        const blob = await res.blob()
+        if (!isActiveDownload()) return
+
+        const url = URL.createObjectURL(blob)
+        try {
+          const anchor = document.createElement('a')
+          anchor.href = url
+          const disposition = res.headers?.get?.('Content-Disposition') || ''
+          const filenameMatch = disposition.match(/filename="?([^";]+)"?/)
+          anchor.download = filenameMatch?.[1] || `report-${jobId}.pdf`
+          document.body.appendChild(anchor)
+          anchor.click()
+          anchor.remove()
+        } finally {
+          URL.revokeObjectURL(url)
+        }
+
+        if (!isActiveDownload()) return
+        trackEvent('report_downloaded')
+        return
+      }
+
+      let body: unknown = {}
+      try {
+        body = await res.json()
+      } catch {
+        body = {}
+      }
+      if (!isActiveDownload()) return
+
+      const detail =
+        (body as { detail?: unknown })?.detail ??
+        (body as { message?: unknown })?.message
+      const message =
+        typeof detail === 'string' && detail.length > 0
+          ? detail
+          : typeof detail === 'object' && detail !== null && 'message' in (detail as Record<string, unknown>)
+            ? String((detail as { message?: unknown }).message)
+            : res.status === 202
+              ? 'The report is still pending.'
+              : `Download failed (HTTP ${res.status}).`
+
+      if (res.status === 202) {
+        setPdfDownloadFailed(false)
+        setPdfDownloadMessage(
+          message === 'The report is still pending.'
+            ? message
+            : `The report is still pending. ${message}`,
+        )
+      } else {
+        setPdfDownloadFailed(true)
+        setPdfDownloadMessage(message)
+      }
+    } catch (err) {
+      if (!isActiveDownload()) return
+      setPdfDownloadFailed(true)
+      setPdfDownloadMessage(
+        err instanceof Error && err.message.length > 0
+          ? err.message
+          : 'Could not download the PDF.',
+      )
+    } finally {
+      // Only the request that owns this download may clear the shared state.
+      if (pdfDownloadJobIdRef.current === downloadJobId) {
+        pdfDownloadJobIdRef.current = null
+        pdfDownloadInFlightRef.current = false
+        setPdfDownloading(false)
+      }
+    }
+  }
+
   function toggleSort(k: SortKey) {
     if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
     else {
@@ -353,15 +457,37 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
               <h1 className="truncate font-mono text-[18px] font-semibold text-ink">{domain || jobId}</h1>
             </Tooltip>
           </div>
-          <a
-            href={reportPdfUrl(jobId)}
-            download
-            onClick={() => trackEvent('report_downloaded')}
-            className="flex shrink-0 items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-accent/90"
-          >
-            <Download className="h-4 w-4" strokeWidth={1.8} />
-            Download PDF
-          </a>
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            <button
+              type="button"
+              onClick={() => void downloadPdf()}
+              disabled={pdfDownloading}
+              aria-busy={pdfDownloading}
+              aria-label="Download PDF"
+              className="flex items-center gap-2 rounded-md bg-accent px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-accent/90 disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.8} />
+              {pdfDownloading ? 'Downloading…' : 'Download PDF'}
+            </button>
+            {pdfDownloadMessage && !pdfDownloadFailed && (
+              <p
+                role="status"
+                aria-live="polite"
+                className="max-w-[260px] text-right text-[12px] leading-snug text-ink-dim"
+              >
+                {pdfDownloadMessage}
+              </p>
+            )}
+            {pdfDownloadMessage && pdfDownloadFailed && (
+              <p
+                role="alert"
+                aria-live="assertive"
+                className="max-w-[260px] text-right text-[12px] leading-snug text-ink-dim"
+              >
+                {pdfDownloadMessage}
+              </p>
+            )}
+          </div>
         </div>
       </div>
 

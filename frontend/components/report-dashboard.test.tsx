@@ -89,6 +89,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
 
@@ -560,5 +562,301 @@ describe('ReportDashboard', () => {
 
     expect(screen.getByText('SQL injection description marker')).toBeTruthy()
     expect(vi.mocked(getFindings)).toHaveBeenCalledTimes(1)
+  })
+  it('downloads an existing PDF successfully', async () => {
+    const createObjectURL = vi.fn(() => 'blob:pdf')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
+
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['%PDF'], { type: 'application/pdf' }),
+      headers: new Headers({ 'Content-Disposition': 'attachment; filename="report.pdf"' }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/scan/job-1/report', { credentials: 'include' }))
+    expect(createObjectURL).toHaveBeenCalled()
+  })
+
+  it('calls URL.revokeObjectURL after a successful download', async () => {
+    const createObjectURL = vi.fn(() => 'blob:pdf')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
+
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['%PDF'], { type: 'application/pdf' }),
+      headers: new Headers({ 'Content-Disposition': 'attachment; filename="report.pdf"' }),
+    }))
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:pdf'))
+  })
+
+  it('cleans up the blob URL when anchor operations throw', async () => {
+    const createObjectURL = vi.fn(() => 'blob:pdf')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
+
+    const originalCreateElement = document.createElement.bind(document)
+    const throwingAnchor = {
+      href: '',
+      download: '',
+      click: vi.fn(() => { throw new Error('click failed') }),
+      remove: vi.fn(),
+    }
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'a') return throwingAnchor as unknown as HTMLElement
+      return originalCreateElement(tagName)
+    })
+
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob(['%PDF'], { type: 'application/pdf' }),
+      headers: new Headers(),
+    }))
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:pdf')
+  })
+
+  it('shows an accessible pending message when the PDF is not ready', async () => {
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 202,
+      json: async () => ({ detail: { status: 'pending', message: 'Report generating' } }),
+    }))
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    const status = await screen.findByRole('status')
+    expect(status).toBeTruthy()
+    expect(screen.getByText(/report generating/i)).toBeTruthy()
+  })
+
+  it('shows a pending message for a non-JSON 202 response', async () => {
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 202,
+      json: async () => { throw new Error('not json') },
+    }))
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    const status = await screen.findByRole('status')
+    expect(status).toBeTruthy()
+    expect(screen.getByText(/pending/i)).toBeTruthy()
+    expect(screen.queryByText(/download failed/i)).toBeNull()
+  })
+
+  it('shows an accessible alert for a failed scan with no PDF', async () => {
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ detail: 'The scan failed and cannot continue.' }),
+    }))
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeTruthy()
+    expect(screen.getByText(/failed/i)).toBeTruthy()
+  })
+
+  it('shows an accessible alert for a cancelled scan with no PDF', async () => {
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ detail: 'This scan was cancelled.' }),
+    }))
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeTruthy()
+    expect(screen.getByText(/cancelled/i)).toBeTruthy()
+  })
+
+  it('shows an accessible alert for a network failure', async () => {
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Failed to fetch')))
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toBeTruthy()
+    expect(screen.getByText(/failed to fetch/i)).toBeTruthy()
+  })
+
+  it('prevents duplicate download requests while one is active', async () => {
+    let resolveFetch: (value: unknown) => void = () => {}
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-1',
+      domain: 'example.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    const fetchMock = vi.fn(() => new Promise((resolve) => { resolveFetch = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<ReportDashboard jobId="job-1" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    const button = screen.getByRole('button', { name: /download pdf/i })
+    fireEvent.click(button)
+
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(true))
+    fireEvent.click(button)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    resolveFetch({ ok: true, blob: async () => new Blob(['%PDF']), headers: new Headers() })
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
+  })
+
+  it('does not let a stale download update a new report', async () => {
+    let resolveFetch: (value: unknown) => void = () => {}
+    vi.mocked(getFindings).mockResolvedValue(successReport)
+    vi.mocked(getScanStatus).mockResolvedValue({
+      job_id: 'job-b',
+      domain: 'example-b.com',
+      status: 'analysing',
+      progress: 50,
+      started_at: null,
+      modules: {},
+    })
+
+    const fetchMock = vi.fn(() => new Promise((resolve) => { resolveFetch = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { rerender } = render(<ReportDashboard jobId="job-a" />)
+    fireEvent.click(screen.getByRole('button', { name: /download pdf/i }))
+
+    rerender(<ReportDashboard jobId="job-b" />)
+    expect(await screen.findByText('No issues identified')).toBeTruthy()
+
+    resolveFetch({
+      ok: true,
+      blob: async () => new Blob(['%PDF']),
+      headers: new Headers(),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect((screen.getByRole('button', { name: /download pdf/i }) as HTMLButtonElement).disabled).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
