@@ -1,0 +1,14 @@
+# Native development override: publishes PostgreSQL and Redis on loopback so
+# host-run Alembic, FastAPI, and Celery can connect while leaving them private
+# in the default docker-compose.yml stack.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.native.yml up -d postgres redis
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
