@@ -1,4 +1,5 @@
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
@@ -211,6 +212,20 @@ def aggregate(module_results: List[dict]) -> dict:
                 if isinstance(raw_count, int) and not isinstance(raw_count, bool) and not errors
                 else finding_count
             )
+
+            raw_duration = result.get('duration_seconds', 0.0)
+            if (
+                isinstance(raw_duration, (int, float))
+                and not isinstance(raw_duration, bool)
+                and math.isfinite(raw_duration)
+            ):
+                duration = raw_duration
+            else:
+                duration = 0.0
+                errors.append(
+                    f"malformed duration_seconds field: expected finite number, got {raw_duration!r}"
+                )
+
             status = result.get('status', 'success')
             error = result.get('error')
             if errors:
@@ -222,12 +237,6 @@ def aggregate(module_results: List[dict]) -> dict:
                 status = 'failed' if status in (None, 'success') else status
                 error = f"{error}; {'; '.join(errors)}" if error else "; ".join(errors)
 
-            raw_duration = result.get('duration_seconds', 0.0)
-            duration = (
-                raw_duration
-                if isinstance(raw_duration, (int, float)) and not isinstance(raw_duration, bool)
-                else 0.0
-            )
             module_execution.append({
                 'module': result.get('module', 'unknown'),
                 'status': status,
@@ -258,6 +267,9 @@ def aggregate(module_results: List[dict]) -> dict:
                 ),
             })
 
+    logger.info("aggregator: %d raw findings from %d modules",
+                len(flat), len(module_results))
+
     # 2. Deduplicate exact observations within the same target.
     #    When the same vuln is found by multiple modules, merge their
     #    names into found_by and keep the higher-severity instance.
@@ -278,8 +290,12 @@ def aggregate(module_results: List[dict]) -> dict:
                 existing['severity'] = f['severity']
         else:
             entry = dict(f)
-            # Guarantee found_by is always a list
-            if not isinstance(entry.get('found_by'), list):
+            # Guarantee found_by is always a list. Copy it: entry is a shallow
+            # copy, and the merge above appends to it - without this copy the
+            # caller's observation (f) would be mutated.
+            if isinstance(f.get('found_by'), list):
+                entry['found_by'] = list(f['found_by'])
+            else:
                 entry['found_by'] = [entry.get('module', 'unknown')]
             seen[key] = len(merged)
             merged.append(entry)
