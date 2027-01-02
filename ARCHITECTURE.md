@@ -389,12 +389,14 @@ download), and the Scans discovery dashboard (tracking many scans at once).
       "description": "The server accepts an outdated encryption protocol that no longer protects data in transit.",
       "remediation": "Disable TLS 1.0 and 1.1 in server config.",
       "priority": 2, "module": "ssl_tls",
+      "found_by": ["ssl_tls"],
       "confidence": "probable", "verification_note": null
     }
   ]
 }
 ```
 `confidence` (`"confirmed"|"probable"|"unverified"`) and `verification_note` (string, only non-null on findings a verifier actually re-checked) are additive/optional - see the "Confidence Verification" section above for full semantics.
+`found_by` is an optional list of observation sources merged by the aggregator. Legacy findings may omit it or return null, in which case the dashboard displays `module` when available.
 
 ---
 

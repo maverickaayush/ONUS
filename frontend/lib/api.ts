@@ -113,6 +113,7 @@ export interface ApiFinding {
   remediation?: string
   priority?: number
   module: string
+  found_by?: string[]
   // Optional confidence-verification fields — genuinely optional, may be absent.
   confidence?: 'confirmed' | 'probable' | 'unverified'
   verification_note?: string

@@ -63,6 +63,7 @@ interface UiFinding {
   cvssVector?: string
   owasp: string
   module: string
+  foundBy: string[]
   priority: number
   description: string
   evidence: string
@@ -73,6 +74,9 @@ interface UiFinding {
 }
 
 function mapFinding(f: ApiFinding, i: number): UiFinding {
+  const sources = Array.isArray(f.found_by)
+    ? f.found_by.filter((source): source is string => typeof source === 'string').map((source) => source.trim()).filter(Boolean)
+    : []
   return {
     id: i,
     title: f.title,
@@ -81,6 +85,7 @@ function mapFinding(f: ApiFinding, i: number): UiFinding {
     cvssVector: f.cvss_vector || undefined,
     owasp: f.owasp_category || '-',
     module: f.module,
+    foundBy: sources.length > 0 ? sources : f.module ? [f.module] : [],
     priority: typeof f.priority === 'number' ? f.priority : 5,
     description: f.description || f.title,
     evidence: f.evidence || '',
@@ -783,6 +788,16 @@ function FindingRow({ f, open, onToggle }: { f: UiFinding; open: boolean; onTogg
                   <div className="mt-4">
                     <SectionLabel>Verification note</SectionLabel>
                     <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-dim">{f.verificationNote}</p>
+                  </div>
+                )}
+                {f.foundBy.length > 0 && (
+                  <div className="mt-4">
+                    <SectionLabel>Sources</SectionLabel>
+                    <div className="mt-1.5 flex flex-wrap gap-2">
+                      {f.foundBy.map((source, i) => (
+                        <span key={i} className="rounded-xs border border-line bg-raised px-2 py-0.5 font-mono text-[11px] text-ink-dim">{source}</span>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
