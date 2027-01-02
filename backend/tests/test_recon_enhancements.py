@@ -35,10 +35,62 @@ class TestAmass:
             {'name': 'b.example.com'},
             {'name': 'a.example.com'},
         ])
-        with patch('tasks.recon.subprocess.run', return_value=MagicMock()):
+        with patch('tasks.recon.subprocess.run', return_value=MagicMock(returncode=0)):
             subs = _run_amass(SCAN_ID, DOMAIN)
         assert subs == ['a.example.com', 'b.example.com']
         assert not os.path.exists(path)
+
+    def test_nonzero_exit_reports_unavailable_reason(self):
+        from tasks.recon import _run_amass_with_status
+        fake_proc = MagicMock(returncode=2, stderr=b'flag provided but not defined: -json\n')
+        with patch('tasks.recon.subprocess.run', return_value=fake_proc):
+            subs, reason = _run_amass_with_status(SCAN_ID, DOMAIN)
+        assert subs == []
+        assert reason is not None
+        assert 'status 2' in reason
+        assert '-json' in reason
+
+    def test_missing_binary_reports_unavailable_reason(self):
+        from tasks.recon import _run_amass_with_status
+        with patch('tasks.recon.subprocess.run', side_effect=FileNotFoundError('amass')):
+            subs, reason = _run_amass_with_status(SCAN_ID, DOMAIN)
+        assert subs == []
+        assert reason == 'amass is not installed'
+
+    def test_scan_recon_preserves_other_sources_when_amass_fails(self):
+        from tasks.recon import scan_recon
+        sub_finding = {
+            'module': 'recon', 'tool': 'subfinder', 'type': 'subdomain_found',
+            'title': 'Subdomain discovered: api.example.com', 'evidence': 'api.example.com',
+            'severity': 'Info', 'cvss': 0.0, 'target': DOMAIN, 'found_by': ['recon'],
+            'confidence': 'probable', 'verifiable': False, 'verification_target': None,
+        }
+        nmap_finding = {
+            'module': 'recon', 'tool': 'nmap', 'type': 'open_port',
+            'title': 'Port 443 (HTTPS) open', 'evidence': '443/tcp open https',
+            'severity': 'Info', 'cvss': 0.0, 'target': DOMAIN, 'found_by': ['recon'],
+            'confidence': 'probable', 'verifiable': False, 'verification_target': None,
+        }
+        with (
+            patch('tasks.recon._run_nmap', return_value=[nmap_finding]),
+            patch('tasks.recon._run_subfinder', return_value=[sub_finding]),
+            patch('tasks.recon._run_amass_with_status', return_value=([], 'amass exited with status 2: flag provided but not defined: -json')),
+            patch('tasks.recon._run_httpx', return_value=[]),
+            patch('tasks.recon._run_naabu', return_value=[]),
+            patch('tasks.recon._run_whois', return_value=[]),
+            patch('tasks.recon._run_dns', return_value=[]),
+            patch('tasks.recon.get_tool_version', return_value='mock'),
+        ):
+            envelope = scan_recon(SCAN_ID, DOMAIN)
+
+        assert envelope['status'] == 'partial'
+        assert 'amass unavailable' in envelope['error']
+        tools = {f['tool'] for f in envelope['findings']}
+        assert {'nmap', 'subfinder', 'amass'} <= tools
+        note = next(f for f in envelope['findings'] if f['type'] == 'coverage_unavailable')
+        assert note['tool'] == 'amass'
+        assert note['severity'] == 'Info'
+        assert '-json' in note['evidence']
 
 
 class TestHttpx:

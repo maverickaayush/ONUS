@@ -307,21 +307,35 @@ def _run_subfinder(scan_id: str, domain: str) -> List[dict]:
 # Amass -> httpx -> Naabu (chained: deep subdomains -> liveness -> ports)
 # ---------------------------------------------------------------------------
 
-def _run_amass(scan_id: str, domain: str) -> List[str]:
+def _run_amass_with_status(scan_id: str, domain: str) -> tuple[List[str], str | None]:
     """
     Deep passive subdomain enumeration (CT logs, Wayback, passive DNS).
-    Returns a deduplicated list of subdomain names - no findings are emitted
-    here, the union of subfinder + Amass names feeds httpx, which is where
-    the liveness-checked 'live_subdomain' findings get created.
+    Returns ``(subdomains, unavailable_reason)``. ``unavailable_reason`` is
+    ``None`` when Amass exited cleanly; otherwise it describes why Amass
+    could not contribute inventory so callers surface partial coverage
+    instead of silently treating the empty list as complete.
     """
     out_path = f'/tmp/amass_{scan_id}.json'
     subdomains = []
+    unavailable_reason = None
     try:
-        subprocess.run(
+        result = subprocess.run(
             ['amass', 'enum', '-passive', '-d', domain,
              '-json', out_path, '-timeout', '5'],
             timeout=_AMASS_TIMEOUT, capture_output=True, check=False,
         )
+        returncode = getattr(result, 'returncode', 0)
+        if isinstance(returncode, int) and returncode != 0:
+            raw_err = (getattr(result, 'stderr', b'') or getattr(result, 'stdout', b'') or b'')
+            if isinstance(raw_err, bytes):
+                raw_err = raw_err.decode(errors='ignore')
+            snippet = ' '.join(str(raw_err).strip().splitlines()[:2])[:200]
+            unavailable_reason = (
+                f'amass exited with status {returncode}: {snippet}'
+                if snippet
+                else f'amass exited with status {returncode}'
+            )
+            logger.warning("amass failed for scan %s: %s", scan_id, unavailable_reason)
         if os.path.exists(out_path):
             with open(out_path) as f:
                 for line in f:
@@ -335,12 +349,15 @@ def _run_amass(scan_id: str, domain: str) -> List[str]:
                     if name:
                         subdomains.append(name)
     except subprocess.TimeoutExpired:
-        logger.warning("amass timed out (300s) for scan %s", scan_id)
+        unavailable_reason = f'amass timed out after {_AMASS_TIMEOUT}s'
+        logger.warning("amass timed out (%ds) for scan %s", _AMASS_TIMEOUT, scan_id)
     except FileNotFoundError:
+        unavailable_reason = 'amass is not installed'
         logger.warning("amass not installed - deep subdomain enum skipped")
     except SoftTimeLimitExceeded:
         raise
     except Exception as e:
+        unavailable_reason = f'amass error: {e}'
         logger.error("amass error for scan %s: %s", scan_id, e)
     finally:
         if os.path.exists(out_path):
@@ -348,7 +365,18 @@ def _run_amass(scan_id: str, domain: str) -> List[str]:
                 os.unlink(out_path)
             except OSError:
                 pass
-    return sorted(set(subdomains))
+    return sorted(set(subdomains)), unavailable_reason
+
+
+def _run_amass(scan_id: str, domain: str) -> List[str]:
+    """
+    Deep passive subdomain enumeration (CT logs, Wayback, passive DNS).
+    Returns a deduplicated list of subdomain names - no findings are emitted
+    here, the union of subfinder + Amass names feeds httpx, which is where
+    the liveness-checked 'live_subdomain' findings get created.
+    """
+    subdomains, _ = _run_amass_with_status(scan_id, domain)
+    return subdomains
 
 
 def _run_httpx(scan_id: str, domain: str, subdomains: List[str]) -> List[dict]:
@@ -727,7 +755,15 @@ def scan_recon(scan_id: str, domain: str, auth: dict = None) -> dict:
         findings.extend(subfinder_findings)
         subfinder_subs = {f['evidence'] for f in subfinder_findings}
 
-        amass_subs = _run_amass(scan_id, domain)
+        amass_subs, amass_error = _run_amass_with_status(scan_id, domain)
+        if amass_error:
+            findings.append(normalize_finding(
+                module=MODULE, tool='amass', type_='coverage_unavailable',
+                title='Amass subdomain source unavailable',
+                evidence=amass_error,
+                severity='Info', target=domain,
+                confidence='confirmed',
+            ))
         combined_subs = sorted(subfinder_subs | set(amass_subs))
 
         live_hosts = _run_httpx(scan_id, domain, combined_subs)
@@ -745,7 +781,10 @@ def scan_recon(scan_id: str, domain: str, auth: dict = None) -> dict:
             'naabu':     get_tool_version('naabu', '-version'),
             'whois':     get_tool_version('whois', '--version'),
         }
-        return build_module_result(MODULE, findings, tool_versions, status='success',
+        status = 'partial' if amass_error else 'success'
+        error = f'amass unavailable: {amass_error}' if amass_error else None
+        return build_module_result(MODULE, findings, tool_versions, status=status,
+                                    error=error,
                                     duration_seconds=time.monotonic() - start)
     except SoftTimeLimitExceeded:
         logger.warning("recon hit its soft time limit (%ds) for scan %s", _RECON_SOFT_LIMIT, scan_id)
