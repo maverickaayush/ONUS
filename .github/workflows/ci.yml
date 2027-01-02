@@ -90,6 +90,13 @@ jobs:
           pip install -r backend/requirements.txt
           pip install -r backend/requirements-dev.txt
 
+      - name: Run accuracy fixtures offline
+        working-directory: backend
+        # Keep this isolated to the fixture baseline; other backend tests need Redis.
+        run: |
+          sudo unshare --net -- runuser -u "$(id -un)" -- \
+            "$(command -v python3)" -m tests.run_offline_fixtures
+
       # test_network_boundaries.py runs the XSS re-check in real Chromium.
       - name: Install headless Chromium
         run: playwright install --with-deps --only-shell chromium
