@@ -271,6 +271,13 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
 
   useEffect(() => {
     // Domain labeling is fetched only when the report changes, not on retry.
+    // Reset report-specific table controls when switching reports.
+    setSevFilter('All')
+    setHostFilter(null)
+    setSearch('')
+    setSortKey('priority')
+    setSortDir('asc')
+    setExpanded(null)
     // Reuse the same scan-status request for terminal-state handling in load().
     const domainRequestId = `${jobId}:${++domainRequestIdRef.current}`
     domainRequestActiveRef.current = true
