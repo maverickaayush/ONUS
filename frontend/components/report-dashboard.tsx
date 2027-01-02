@@ -684,10 +684,17 @@ function SortTh({
 }) {
   const active = sortKey === k
   return (
-    <th className={cn('whitespace-nowrap px-4 py-2.5 font-medium', className)}>
-      <button onClick={() => onSort(k)} className={cn('inline-flex items-center gap-1', active ? 'text-ink' : 'hover:text-ink-dim')}>
+    <th
+      aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+      className={cn('whitespace-nowrap px-4 py-2.5 font-medium', className)}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(k)}
+        className={cn('inline-flex items-center gap-1', active ? 'text-ink' : 'hover:text-ink-dim')}
+      >
         {label}
-        <span className="text-[9px]">{active ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}</span>
+        <span aria-hidden="true" className="text-[9px]">{active ? (sortDir === 'asc' ? '▲' : '▼') : '↕'}</span>
       </button>
     </th>
   )
