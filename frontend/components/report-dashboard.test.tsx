@@ -561,4 +561,105 @@ describe('ReportDashboard', () => {
     expect(screen.getByText('SQL injection description marker')).toBeTruthy()
     expect(vi.mocked(getFindings)).toHaveBeenCalledTimes(1)
   })
+
+  it('exposes the initial active sort direction and inactive sortable headers with aria-sort', async () => {
+    vi.mocked(getFindings).mockResolvedValue(reportA)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    expect(await screen.findByText('SQL injection vulnerability')).toBeTruthy()
+
+    const severityHeader = screen.getByRole('columnheader', { name: 'Severity' })
+    const titleHeader = screen.getByRole('columnheader', { name: 'Title' })
+    const cvssHeader = screen.getByRole('columnheader', { name: 'CVSS' })
+    const priorityHeader = screen.getByRole('columnheader', { name: 'Priority' })
+    const owaspHeader = screen.getByRole('columnheader', { name: 'OWASP' })
+    const moduleHeader = screen.getByRole('columnheader', { name: 'Module' })
+
+    expect(priorityHeader.getAttribute('aria-sort')).toBe('ascending')
+    expect(severityHeader.getAttribute('aria-sort')).toBe('none')
+    expect(titleHeader.getAttribute('aria-sort')).toBe('none')
+    expect(cvssHeader.getAttribute('aria-sort')).toBe('none')
+    expect(owaspHeader.getAttribute('aria-sort')).toBeNull()
+    expect(moduleHeader.getAttribute('aria-sort')).toBeNull()
+  })
+
+  it('updates aria-sort when toggling sort columns and directions', async () => {
+    vi.mocked(getFindings).mockResolvedValue(reportA)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    expect(await screen.findByText('SQL injection vulnerability')).toBeTruthy()
+
+    const priorityHeader = screen.getByRole('columnheader', { name: 'Priority' })
+    const cvssHeader = screen.getByRole('columnheader', { name: 'CVSS' })
+    const titleHeader = screen.getByRole('columnheader', { name: 'Title' })
+
+    // Toggle default Priority sort from ascending to descending and back
+    fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
+    expect(priorityHeader.getAttribute('aria-sort')).toBe('descending')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
+    expect(priorityHeader.getAttribute('aria-sort')).toBe('ascending')
+
+    // Switch to CVSS (starts descending) and toggle to ascending
+    fireEvent.click(screen.getByRole('button', { name: 'CVSS' }))
+    expect(cvssHeader.getAttribute('aria-sort')).toBe('descending')
+    expect(priorityHeader.getAttribute('aria-sort')).toBe('none')
+
+    fireEvent.click(screen.getByRole('button', { name: 'CVSS' }))
+    expect(cvssHeader.getAttribute('aria-sort')).toBe('ascending')
+
+    // Switch to Title (starts ascending) and toggle to descending
+    fireEvent.click(screen.getByRole('button', { name: 'Title' }))
+    expect(titleHeader.getAttribute('aria-sort')).toBe('ascending')
+    expect(cvssHeader.getAttribute('aria-sort')).toBe('none')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Title' }))
+    expect(titleHeader.getAttribute('aria-sort')).toBe('descending')
+  })
+
+  it('hides decorative sort arrows from assistive technology', async () => {
+    vi.mocked(getFindings).mockResolvedValue(reportA)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    expect(await screen.findByText('SQL injection vulnerability')).toBeTruthy()
+
+    for (const label of ['Severity', 'Title', 'CVSS', 'Priority']) {
+      const btn = screen.getByRole('button', { name: label })
+      const arrow = btn.querySelector('span')
+      expect(arrow).not.toBeNull()
+      expect(arrow?.getAttribute('aria-hidden')).toBe('true')
+    }
+
+    // Active ascending glyph
+    expect(screen.getByRole('button', { name: 'Priority' }).querySelector('span')?.textContent).toBe('▲')
+    // Inactive glyph
+    expect(screen.getByRole('button', { name: 'CVSS' }).querySelector('span')?.textContent).toBe('↕')
+
+    // Active descending glyph
+    fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
+    const priorityBtn = screen.getByRole('button', { name: 'Priority' })
+    expect(priorityBtn.querySelector('span')?.textContent).toBe('▼')
+    expect(priorityBtn.querySelector('span')?.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('keeps header sort controls as native keyboard-operable buttons', async () => {
+    vi.mocked(getFindings).mockResolvedValue(reportA)
+
+    render(<ReportDashboard jobId="job-1" />)
+
+    expect(await screen.findByText('SQL injection vulnerability')).toBeTruthy()
+
+    for (const label of ['Severity', 'Title', 'CVSS', 'Priority']) {
+      const btn = screen.getByRole('button', { name: label }) as HTMLButtonElement
+      expect(btn.tagName).toBe('BUTTON')
+      expect(btn.getAttribute('type')).toBe('button')
+      expect(btn.disabled).toBe(false)
+      expect(btn.tabIndex).toBe(0)
+      btn.focus()
+      expect(document.activeElement).toBe(btn)
+    }
+  })
 })
