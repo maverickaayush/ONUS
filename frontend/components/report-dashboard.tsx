@@ -496,7 +496,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
                   <div>
                     <p className="text-[15px] font-semibold text-ink">No issues identified</p>
                     <p className="mx-auto mt-1.5 max-w-[360px] text-[13px] leading-relaxed text-ink-dim">
-                      Every module completed and returned no findings. The evidence is clean.
+                      This report contains no findings. That alone does not show that every check ran.
                     </p>
                   </div>
                 </Panel>
