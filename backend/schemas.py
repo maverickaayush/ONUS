@@ -314,6 +314,7 @@ class FindingSchema(BaseModel):
     remediation: str
     priority: int
     module: str
+    found_by: Optional[List[str]] = None
     # Confidence-verification stage (analysis/verifier.py) already computes
     # these on every finding dict stored in scans.ai_analysis - this model
     # just stopped silently dropping them at the API boundary. No new
