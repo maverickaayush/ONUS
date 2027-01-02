@@ -173,7 +173,7 @@ def aggregate(module_results: List[dict]) -> dict:
     tool_versions: Dict[str, str] = {}
     module_execution: List[dict] = []
 
-       for result in module_results:
+    for result in module_results:
         if isinstance(result, dict) and 'findings' in result:
             errors: List[str] = []
             raw_findings = result.get('findings')
