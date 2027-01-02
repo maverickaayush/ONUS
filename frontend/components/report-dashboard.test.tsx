@@ -131,6 +131,8 @@ describe('ReportDashboard', () => {
     render(<ReportDashboard jobId="job-1" />)
 
     expect(await screen.findByText('No issues identified')).toBeTruthy()
+    expect(screen.getByText(/this report contains no findings/i)).toBeTruthy()
+expect(screen.queryByText(/every module completed|evidence is clean/i)).toBeNull()
   })
 
   it('retries successfully after processing', async () => {
