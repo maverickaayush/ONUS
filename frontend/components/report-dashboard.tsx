@@ -92,6 +92,21 @@ function mapFinding(f: ApiFinding, i: number): UiFinding {
 }
 
 type SortKey = 'severity' | 'cvss' | 'priority' | 'title'
+type ConfidenceFilter = 'All' | 'confirmed' | 'probable' | 'unverified' | 'missing'
+
+const CONFIDENCE_OPTIONS: { value: Exclude<ConfidenceFilter, 'All'>; label: string }[] = [
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'probable', label: 'Probable' },
+  { value: 'unverified', label: 'Unverified' },
+  { value: 'missing', label: 'Not reported' },
+]
+
+function matchesConfidence(confidence: string | undefined, filter: ConfidenceFilter): boolean {
+  if (filter === 'All') return true
+  const normalized = confidence?.trim().toLowerCase() ?? ''
+  if (filter === 'missing') return normalized === ''
+  return normalized === filter
+}
 
 export function ReportDashboard({ jobId }: { jobId: string }) {
   type ReportLoadState = 'loading' | 'processing' | 'error' | 'ready'
@@ -118,6 +133,8 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
 
   // Table controls (all client-side)
   const [sevFilter, setSevFilter] = useState<'All' | Severity>('All')
+  const [confFilter, setConfFilter] = useState<ConfidenceFilter>('All')
+  const confSelectRef = useRef<HTMLSelectElement>(null)
   // Set by clicking a node in the topology. Matched against title+evidence
   // because findings carry no host field - see recon-topology.tsx.
   const [hostFilter, setHostFilter] = useState<string | null>(null)
@@ -309,6 +326,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
     const rows = data.findings.filter(
       (f) =>
         (sevFilter === 'All' || f.severity === sevFilter) &&
+        matchesConfidence(f.confidence, confFilter) &&
         (q === '' || f.title.toLowerCase().includes(q)) &&
         (hostFilter === null ||
           `${f.title} ${f.evidence}`.toLowerCase().includes(hostFilter.toLowerCase())),
@@ -322,7 +340,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
       else c = a.title.localeCompare(b.title)
       return c * dir
     })
-  }, [data, sevFilter, search, sortKey, sortDir, hostFilter])
+  }, [data, sevFilter, confFilter, search, sortKey, sortDir, hostFilter])
 
   function toggleSort(k: SortKey) {
     if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
@@ -514,7 +532,7 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
                     </button>
                   )}
                 </div>
-                <div className="flex w-full gap-2 sm:w-auto">
+                  <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                   <select
                     value={sevFilter}
                     onChange={(e) => setSevFilter(e.target.value as 'All' | Severity)}
@@ -528,6 +546,33 @@ export function ReportDashboard({ jobId }: { jobId: string }) {
                       </option>
                     ))}
                   </select>
+                  <select
+                    ref={confSelectRef}
+                    value={confFilter}
+                    onChange={(e) => setConfFilter(e.target.value as ConfidenceFilter)}
+                    className="shrink-0 rounded-md border border-line bg-panel px-3 py-2 text-[12.5px] text-ink focus:border-accent/60 focus:outline-none"
+                    aria-label="Filter by confidence"
+                  >
+                    <option value="All">All confidence</option>
+                    {CONFIDENCE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {confFilter !== 'All' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfFilter('All')
+                        confSelectRef.current?.focus()
+                      }}
+                      className="shrink-0 rounded-md border border-line bg-panel px-2.5 py-2 text-[12px] text-ink-dim hover:border-line-strong hover:text-ink focus:border-accent/60 focus:outline-none"
+                      aria-label="Clear confidence filter"
+                    >
+                      Clear
+                    </button>
+                  )}
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
