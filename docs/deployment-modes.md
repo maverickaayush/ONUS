@@ -89,6 +89,10 @@ their external sources and the module still reports success:
 
 Separately from networking, the `amass` in this image rejects the `-json` flag
 that `backend/tasks/recon.py` passes, so that step yields nothing even online.
+When Amass exits non-zero, is missing, times out, or raises, `scan_recon()`
+keeps findings from all other sources, emits an informational
+`coverage_unavailable` finding for Amass, and returns `status: "partial"` with
+an `error` summary instead of reporting full success.
 
 Nuclei templates, the CVE knowledge in them, and the other bundled tools are as
 old as the image. Updating them means rebuilding with network access.
